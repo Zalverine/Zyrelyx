@@ -20,4 +20,9 @@ export const api = {
   createScan: (body) => request('/api/scans', { method: 'POST', body: JSON.stringify(body) }),
   cancelScan: (id) => request(`/api/scans/${id}/cancel`, { method: 'POST' }),
   workers: () => request('/api/workers'),
+  listRemediations: (scanId) => request(`/api/scans/${scanId}/remediations`),
+  startRemediation: (scanId, body) => request(`/api/scans/${scanId}/remediations`, { method: 'POST', body: JSON.stringify(body) }),
+  getRemediation: (id) => request(`/api/remediations/${id}`),
+  decide: (rcId, decision) => request(`/api/root-causes/${rcId}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
+  patchUrl: (id, include = 'accepted') => `${BASE}/api/remediations/${id}/patch?include=${include}`,
 }

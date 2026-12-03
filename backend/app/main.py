@@ -12,9 +12,11 @@ from sqlalchemy import select
 
 from .celery_app import celery_app
 from .config import CORS_ORIGINS, MAX_PAGES_LIMIT
-from .db import Finding, Page, Scan, init_db, session_scope
+from fastapi.responses import PlainTextResponse
+
+from .db import Finding, Page, RemediationRun, RootCause, Scan, init_db, session_scope
 from .safety import UnsafeURL, check_url, origin_of
-from .tasks import scan_page_task
+from .tasks import remediate_task, scan_page_task
 
 app = FastAPI(title="A11yPilot API", version="0.1.0")
 app.add_middleware(
@@ -228,3 +230,137 @@ def workers() -> list[dict]:
     except Exception:  # noqa: BLE001 - broker down shows as no workers
         return []
     return [{"name": name, "active": len(tasks)} for name, tasks in sorted(replies.items())]
+
+
+# ---------------------------------------------------------------- remediation
+
+
+class RemediationIn(BaseModel):
+    repo_url: str | None = None
+
+
+def _rc_out(rc: RootCause) -> dict:
+    ev = rc.evidence or {}
+    return {
+        "id": rc.id,
+        "title": rc.title,
+        "family": rc.family,
+        "rules": rc.rules,
+        "file": rc.file,
+        "locations": rc.locations,
+        "finding_count": rc.finding_count,
+        "page_count": rc.page_count,
+        "tier": rc.tier,
+        "strategy": rc.strategy,
+        "status": rc.status,
+        "decision": rc.decision,
+        "explanation": rc.explanation,
+        "question": rc.question,
+        "diff": rc.diff,
+        "verification": rc.verification,
+        "model": rc.model,
+        "samples": ev.get("samples", [])[:4],
+        "image_count": len(ev.get("images", [])),
+    }
+
+
+def _run_out(run: RemediationRun, with_causes: bool = True) -> dict:
+    out = {
+        "id": run.id,
+        "scan_id": run.scan_id,
+        "repo_url": run.repo_url,
+        "stage": run.stage,
+        "error": run.error,
+        "events": run.events,
+        "stats": run.stats,
+        "created_at": _iso(run.created_at),
+        "finished_at": _iso(run.finished_at),
+    }
+    if with_causes:
+        out["root_causes"] = [_rc_out(rc) for rc in run.root_causes]
+    return out
+
+
+@app.post("/api/scans/{scan_id}/remediations", status_code=201)
+def start_remediation(scan_id: str, body: RemediationIn) -> dict:
+    with session_scope() as s:
+        scan = s.get(Scan, scan_id)
+        if scan is None:
+            raise HTTPException(404, "scan not found")
+        if scan.status != "done":
+            raise HTTPException(409, "wait for the scan to finish")
+        run = RemediationRun(scan_id=scan_id, repo_url=body.repo_url or scan.repo_url, events=[], stats={})
+        s.add(run)
+        s.flush()
+        out = _run_out(run, with_causes=False)
+    remediate_task.delay(out["id"])
+    return out
+
+
+@app.get("/api/scans/{scan_id}/remediations")
+def list_remediations(scan_id: str) -> list[dict]:
+    with session_scope() as s:
+        runs = s.scalars(
+            select(RemediationRun).where(RemediationRun.scan_id == scan_id).order_by(RemediationRun.created_at.desc())
+        ).all()
+        return [_run_out(r, with_causes=False) for r in runs]
+
+
+@app.get("/api/remediations/{run_id}")
+def get_remediation(run_id: str) -> dict:
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id)
+        if run is None:
+            raise HTTPException(404, "run not found")
+        return _run_out(run)
+
+
+class DecisionIn(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected|reset)$")
+
+
+@app.post("/api/root-causes/{rc_id}/decision")
+def decide(rc_id: int, body: DecisionIn) -> dict:
+    with session_scope() as s:
+        rc = s.get(RootCause, rc_id)
+        if rc is None:
+            raise HTTPException(404, "root cause not found")
+        if body.decision == "approved" and rc.status not in ("verified", "partial"):
+            raise HTTPException(409, "only verified patches can be approved")
+        rc.decision = None if body.decision == "reset" else body.decision
+        return _rc_out(rc)
+
+
+def accepted(run: RemediationRun) -> list[RootCause]:
+    """Patches that go into the export: verified, and either safe or approved by a person."""
+    return [
+        rc for rc in run.root_causes
+        if rc.status in ("verified", "partial") and rc.decision in ("auto", "approved")
+    ]
+
+
+@app.get("/api/remediations/{run_id}/patch", response_class=PlainTextResponse)
+def download_patch(run_id: str, include: str = "accepted") -> PlainTextResponse:
+    """A unified diff that applies with `git apply` at the repository root."""
+    from .agents import overlay, unified
+    from . import workspace
+
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id)
+        if run is None:
+            raise HTTPException(404, "run not found")
+        chosen = accepted(run) if include == "accepted" else [
+            rc for rc in run.root_causes if rc.status in ("verified", "partial")
+        ]
+        root = workspace.WORK_ROOT / run_id / "src"
+        if not root.exists():
+            raise HTTPException(410, "the run's workspace has been cleaned up; start a new run")
+        files = {e["file"] for rc in chosen for e in rc.edits}
+        sources = {f: (root / f).read_text() for f in files}
+        patched = overlay(chosen, sources)
+        body = "".join(unified(f, sources[f], patched[f]) for f in sorted(patched))
+        header = "".join(f"# {rc.id}: {rc.title}\n" for rc in chosen)
+    return PlainTextResponse(
+        header + body,
+        headers={"Content-Disposition": f'attachment; filename="a11ypilot-{run_id}.patch"'},
+    )

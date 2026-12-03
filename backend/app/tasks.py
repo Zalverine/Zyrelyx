@@ -139,3 +139,53 @@ def _maybe_finish(scan_id: str) -> None:
                 .where(Scan.id == scan_id, Scan.status.in_(("queued", "crawling")))
                 .values(status="done", finished_at=utcnow())
             )
+
+
+# acks_late is off here on purpose: Redis re-delivers any message left unacknowledged past the
+# 40 s visibility timeout, and a remediation run takes minutes.
+@celery_app.task(name="remediate", bind=True, acks_late=False, soft_time_limit=1700, time_limit=1800)
+def remediate_task(self, run_id: str) -> None:
+    """Runs the four-agent loop for one remediation run (queue: remediate)."""
+    from .agents import run_remediation
+
+    try:
+        run_remediation(run_id)
+    except Exception as exc:  # noqa: BLE001 - record any failure on the run for the dashboard
+        log.exception("remediation %s failed", run_id)
+        with session_scope() as s:
+            from .db import RemediationRun
+
+            run = s.get(RemediationRun, run_id)
+            run.stage = "failed"
+            run.error = str(exc)[:2000]
+            run.finished_at = utcnow()
+            run.events = [*run.events, {"t": None, "stage": "failed", "msg": str(exc)[:300]}]
+
+
+STALE_RUNNING_S = 90
+
+
+@celery_app.task(name="reap_stale_pages")
+def reap_stale_pages() -> int:
+    """Safety net behind acks_late: requeue pages whose worker vanished mid-scan.
+
+    A page job has a hard limit of 35 s, so a page still 'running' after 90 s belongs to
+    a dead worker. Requeueing is safe because the task is idempotent per attempt.
+    """
+    from datetime import timedelta
+
+    cutoff = utcnow() - timedelta(seconds=STALE_RUNNING_S)
+    with session_scope() as s:
+        stale = s.scalars(
+            select(Page).join(Scan, Scan.id == Page.scan_id)
+            .where(Page.status == "running", Page.started_at < cutoff, Scan.status == "crawling")
+        ).all()
+        ids = []
+        for page in stale:
+            page.status = "queued"
+            page.queued_at = utcnow()
+            page.error = "worker lost; requeued by reaper"
+            ids.append(page.id)
+    for pid in ids:
+        scan_page_task.delay(pid)
+    return len(ids)

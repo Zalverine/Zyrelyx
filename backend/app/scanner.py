@@ -143,8 +143,55 @@ INTERACTIVE_SELECTOR = (
 )
 
 
-def scan_page(url: str) -> PageScan:
+_SOURCE_JS = """(sels) => sels.map((sel) => {
+    let el = null;
+    try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
+    if (!el) return null;
+    const chain = [];
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const s = n.getAttribute('data-a11y-src');
+        if (s) chain.unshift(s);
+    }
+    return { src: el.getAttribute('data-a11y-src'), chain };
+})"""
+
+
+def _attach_sources(page, results: list[Result], capture_images: bool, captured: set) -> None:
+    """For instrumented builds: record which source line produced each failing element."""
+    if not results:
+        return
+    sels = [p[0] for p in _pairs(results)]
+    infos = page.evaluate(_SOURCE_JS, sels)
+    for r, info, sel in zip(results, infos, sels):
+        if not info:
+            continue
+        r.data = {**(r.data or {}), "src": info["src"], "src_chain": info["chain"][-6:]}
+        if capture_images and r.rule_id == "image-alt" and info["src"] and info["src"] not in captured:
+            try:
+                png = page.locator(sel).first.screenshot(timeout=3000, animations="disabled")
+                if len(png) < 300_000:
+                    import base64
+
+                    r.data["image_png_b64"] = base64.b64encode(png).decode()
+                    captured.add(info["src"])
+            except PlaywrightError:
+                pass
+
+
+def scan_page(
+    url: str,
+    extra_hosts: tuple[str, ...] = (),
+    source_tags: bool = False,
+    capture_images: bool = False,
+) -> PageScan:
+    """Scan one page.
+
+    extra_hosts: private hosts this call may reach (the verifier's own local server).
+    source_tags: read data-a11y-src attributes left by the instrumented build.
+    capture_images: screenshot elements failing image-alt, for the vision model.
+    """
     browser = _get_browser()
+    captured: set = set()
     context = browser.new_context(
         viewport={"width": 1280, "height": 900},
         user_agent="A11yPilot/0.1 (+accessibility scanner)",
@@ -156,7 +203,7 @@ def scan_page(url: str) -> PageScan:
         nonlocal blocked
         req_url = route.request.url
         parsed = urlparse(req_url)
-        if parsed.scheme in ("data", "blob") or host_allowed(parsed.hostname):
+        if parsed.scheme in ("data", "blob") or parsed.hostname in extra_hosts or host_allowed(parsed.hostname):
             route.continue_()
         else:
             blocked += 1
@@ -178,6 +225,8 @@ def scan_page(url: str) -> PageScan:
         )
 
         initial = _flatten(_run_axe(page), "initial")
+        if source_tags:
+            _attach_sources(page, initial, capture_images, captured)
         result.results.extend(initial)
         seen = {_key(r) for r in initial}
         page.evaluate(_MARK_JS, _pairs(initial))
@@ -202,6 +251,8 @@ def scan_page(url: str) -> PageScan:
                 after = [r for r in _flatten(_run_axe(page), "interaction") if _key(r) not in seen]
                 known = page.evaluate(_KNOWN_JS, _pairs(after)) if after else []
                 fresh = [r for r, k in zip(after, known) if not k]
+                if source_tags:
+                    _attach_sources(page, fresh, capture_images, captured)
                 for r in after:
                     seen.add(_key(r))
                 for r in fresh:
@@ -212,6 +263,9 @@ def scan_page(url: str) -> PageScan:
                 page.wait_for_timeout(150)
             except PlaywrightError as exc:
                 log.info("interaction %s on %s failed: %s", i, url, exc)
+        if result.interactions:
+            # Menus often hold links that were not in the DOM before they opened.
+            result.links += page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))")
         result.blocked_requests = blocked
         return result
     finally:

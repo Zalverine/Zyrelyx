@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api } from './api.js'
+import { RemediationPanel } from './Remediation.jsx'
 
 const STATUS_STYLES = {
   queued: 'bg-slate-100 text-slate-700',
@@ -227,6 +228,8 @@ function ScanDetail({ id }) {
       </section>
 
       <WorkerBars workers={m.workers} total={m.pages_done} />
+
+      {scan.status === 'done' && <RemediationPanel scan={scan} />}
 
       <div className="flex gap-1 border-b border-slate-200" role="tablist">
         {['findings', 'pages'].map((t) => (
