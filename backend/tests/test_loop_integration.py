@@ -22,6 +22,17 @@ GOOD = {
         ("landmarks", '<div className="container">\n        <Routes>', '<main className="container">\n        <Routes>'),
         ("landmarks", "</Routes>\n      </div>", "</Routes>\n      </main>"),
     ],
+    # The same image changed under two root causes, as real model answers do: the link-name
+    # fix also adds the image's alt, and the image-alt fix repeats it.
+    "src/components/Header.jsx": [
+        ("control-name", '<button className="icon-btn"><svg', '<button className="icon-btn" aria-label="Search"><svg'),
+        ("control-name", '<button className="icon-btn" aria-expanded={open}',
+         '<button className="icon-btn" aria-label="Menu" aria-expanded={open}'),
+        ("control-name", '<a href="/cart"><img src="/img/product-1.svg" width="24" height="16" /></a>',
+         '<a href="/cart" aria-label="Cart"><img src="/img/product-1.svg" width="24" height="16" alt="" /></a>'),
+        ("image-alt", '<img src="/img/product-1.svg" width="24" height="16" />',
+         '<img src="/img/product-1.svg" width="24" height="16" alt="" />'),
+    ],
     # Harmful on purpose: "fixes" the social links but adds low-contrast text.
     "src/components/Footer.jsx": [
         ("control-name", '<p>© 2026 BrightCart.', "<p style={{ color: '#c8c8c8' }}>© 2026 BrightCart."),
@@ -34,10 +45,14 @@ def scripted_model(system, prompt, images=None, purpose=""):
 
     file = re.search(r"^File: (.+)$", prompt, re.M).group(1)
     fixes = []
-    for rc_id, family in re.findall(r"- root_cause_id (\d+) \(([\w-]+)\)", prompt):
+    ids = {family: int(rc_id) for rc_id, family in re.findall(r"- root_cause_id (\d+) \(([\w-]+)\)", prompt)}
+    for family, rc_id in ids.items():
         edits = [{"find": f, "replace": r} for fam, f, r in GOOD.get(file, []) if fam == family]
-        fixes.append({"root_cause_id": int(rc_id), "explanation": "scripted", "confidence": 0.9,
-                      "needs_human": not edits, "question": None if edits else "scripted: no fix", "edits": edits})
+        # The product card's link gets its name from the image's new alt: the model says so.
+        fixed_by = ids.get("image-alt") if file.endswith("ProductCard.jsx") and family == "control-name" else None
+        fixes.append({"root_cause_id": rc_id, "explanation": "scripted", "confidence": 0.9, "fixed_by": fixed_by,
+                      "needs_human": not edits and not fixed_by,
+                      "question": None if edits or fixed_by else "scripted: no fix", "edits": edits})
     return LLMResult({"fixes": fixes}, "scripted", "scripted", False, 1)
 
 
@@ -89,6 +104,15 @@ def test_loop_verifies_good_patches_and_rejects_harmful_one(db, monkeypatch, tmp
         assert footer.status == "rejected", footer.verification
         token = next(rc for t, rc in by_title.items() if "--color-muted" in t)
         assert token.status == "verified" and token.decision == "auto"
+        # Overlapping answers: both Header root causes end up fixed, one folded into the other or rebased onto it.
+        h_names = by_title["Buttons or links with no accessible name in src/components/Header.jsx"]
+        h_img = by_title["Images without a text alternative in src/components/Header.jsx"]
+        assert h_names.status in ("verified", "partial"), (h_names.status, h_names.explanation)
+        assert h_img.status in ("verified", "merged"), (h_img.status, h_img.explanation)
+        # fixed_by: the product card's link-name root cause is checked under the image-alt patch.
+        link = by_title["Buttons or links with no accessible name in src/components/ProductCard.jsx"]
+        assert link.status == "merged" and link.verification == {"merged_into": card.id}
+        assert set(link.rules) <= set(card.rules) and card.verification["after"] == 0
         stats = run.stats["verification"]
         assert stats["patches_rejected"] == 1
         assert stats["violations_after"] < stats["violations_before"]

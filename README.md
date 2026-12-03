@@ -69,12 +69,23 @@ Four agents run as stages of one persisted state machine; the dashboard follows 
 landmarks) wait for a click. *Human* items have no verified patch; the card explains why
 and what to do, and asks a question when the model could not tell an image's purpose.
 
-**Models.** Free tiers only. Gemini (`gemini-3.5-flash`, then `gemini-3.1-flash-lite`,
-then `gemini-2.5-flash`, each with its own quota) with JSON output and image input, then
-Groq, then OpenRouter, using whichever keys are set. Every response is cached by a hash
-of the prompt, calls are paced per provider, and every call is logged to `llm_calls`.
-Without any key the loop still runs: computed fixes are applied and verified, and the
-rest are listed for a person.
+**Models.** Free tiers only. Gemini first (`gemini-3.8-flash`, `3.6-flash`, `3.5-flash`,
+`3.5-flash-lite`, `3.1-flash-lite`; each has its own quota) with JSON output and image
+input, then Groq, then OpenRouter, using whichever keys are set. Free keys get no Pro
+models (they answer 429 with a zero quota), so those are skipped for an hour after one
+try. A model that is overloaded (503, a per-minute 429, no answer within 45 s) moves to
+the back of the list for two minutes, so the next file starts with a model that answered.
+Every response is cached by a hash of the prompt, calls are paced per provider, every
+call is logged to `llm_calls`, and a run stops asking after 15 minutes of model time or
+three failed files in a row. Without any key the loop still runs: computed fixes are
+applied and verified, and the rest are listed for a person.
+
+**Overlapping answers.** One model answer can change the same element under two root
+causes (an icon link's name and its image's alt text). The second copy is not a failure:
+it is rebased onto the first patch when its target can still be found, or the root cause
+is folded into the patch that already fixes it and its failures are verified there. The
+model can also say so itself (`fixed_by`). Patches that add a CSS class no stylesheet in
+the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
 happens only in the remediation worker, as a non-root user with CPU and memory limits,
@@ -137,7 +148,28 @@ python3 scripts/bench.py --workers 1,4,8 --runs 3 --kill
 
 The script scales the browser workers, runs a discarded warm-up, crawls the site 3 times
 per setting, samples `docker stats`, and with `--kill` kills a worker mid-crawl to
-measure recovery. Results: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
+measure recovery. Timings come from page timestamps in Postgres.
+
+Measured on Dec 3, 2026 on a laptop with 10 cores and 16 threads (Docker Desktop on
+WSL2), crawling the sample shop with 200 product pages: 212 pages and 9,594 violations
+per crawl. Each worker has 1 CPU, 1 GiB, one Chromium and one page at a time.
+
+| Workers | Pages/s (mean ± sd of 3 runs) | Speed-up | Efficiency | Avg time per page |
+|---|---|---|---|---|
+| 1 | 0.65 ± 0.04 | 1.00x | 100% | 1.52 s |
+| 4 | 2.21 ± 0.02 | 3.42x | 85% | 1.74 s |
+| 8 | 2.97 ± 0.09 | 4.59x | 57% | 2.45 s |
+
+All 9 crawls finished every page with no retries and no failures. From 4 to 8 workers the
+time per page rises by 40% while the workers use about 4.9 of the 8 CPUs they are
+allowed, so the limit is not the workers' own CPU. Likely candidates are the single
+sample-site server, Postgres and the laptop's physical cores; we have not isolated it yet.
+
+**Worker failure.** With 4 workers, a worker container was killed with `docker kill` in the
+middle of a page. Another worker picked that page up 37.5 s later (late acknowledgement,
+40 s Redis visibility timeout) and the crawl finished all 212 pages with none failed.
+
+Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
 ## Tests
 

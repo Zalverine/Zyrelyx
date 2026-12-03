@@ -61,3 +61,101 @@ def test_compare_counts_repeats_and_new_failures():
     per_rc, new = compare(base, after, {1: base})
     assert per_rc[1] == {"before": 3, "after": 1}
     assert [f.rule for f in new] == ["label"]
+
+
+# ---- patches that touch the same element under two root causes
+
+from collections import defaultdict  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import httpx  # noqa: E402
+
+from app import llm  # noqa: E402
+from app.agents import apply_root_cause, overlay, style_notes, undefined_classes  # noqa: E402
+
+HEADER = '<a href="/cart"><img src="/i.svg" /></a>\n<button><svg /></button>\n'
+LINK = '<a href="/cart"><img src="/i.svg" /></a>'
+IMG = '<img src="/i.svg" />'
+
+
+def _apply(rc_id, edits, working, applied, src):
+    after, own, covered, bases = apply_root_cause(edits, working, applied, src)
+    working.update(after)
+    applied["H.jsx"] += [(rc_id, e) for e in own]
+    return own, covered, bases
+
+
+def _e(find, replace):
+    return {"file": "H.jsx", "find": find, "replace": replace}
+
+
+def test_same_change_made_twice_counts_as_covered():
+    src, working, applied = {"H.jsx": HEADER}, {}, defaultdict(list)
+    _apply(1, [_e(LINK, '<a href="/cart" aria-label="Cart"><img src="/i.svg" alt="" /></a>')], working, applied, src)
+    own, covered, _ = _apply(2, [_e(IMG, '<img src="/i.svg" alt="" />')], working, applied, src)
+    assert own == [] and covered == [1]
+
+
+def test_edit_around_an_earlier_change_is_rebased_onto_it():
+    src, working, applied = {"H.jsx": HEADER}, {}, defaultdict(list)
+    _apply(1, [_e(IMG, '<img src="/i.svg" alt="" />')], working, applied, src)
+    own, covered, bases = _apply(2, [_e(LINK, '<a href="/cart" aria-label="Cart"><img src="/i.svg" /></a>')],
+                                 working, applied, src)
+    assert bases == [1] and not covered
+    assert '<a href="/cart" aria-label="Cart"><img src="/i.svg" alt="" /></a>' in working["H.jsx"]
+
+
+def test_different_change_inside_an_earlier_patch_is_covered_by_it():
+    src, working, applied = {"H.jsx": HEADER}, {}, defaultdict(list)
+    _apply(1, [_e(LINK, '<a href="/cart" aria-label="Cart"><img src="/i.svg" alt="" /></a>')], working, applied, src)
+    own, covered, _ = _apply(2, [_e(IMG, '<img src="/i.svg" alt="Cart icon" />')], working, applied, src)
+    assert own == [] and covered == [1]
+
+
+def test_unrelated_missing_target_still_fails():
+    src, working, applied = {"H.jsx": HEADER}, {}, defaultdict(list)
+    with pytest.raises(ValueError):
+        _apply(1, [_e("<nav>", "<nav aria-label='x'>")], working, applied, src)
+
+
+def test_overlay_leaves_out_a_patch_that_needs_a_missing_one():
+    src = {"H.jsx": HEADER}
+    first = SimpleNamespace(id=1, edits=[_e(IMG, '<img src="/i.svg" alt="" />')])
+    second = SimpleNamespace(id=2, edits=[_e('<a href="/cart"><img src="/i.svg" alt="" /></a>',
+                                             '<a href="/cart" aria-label="Cart"><img src="/i.svg" alt="" /></a>')])
+    files, skipped = overlay([first, second], src)
+    assert skipped == [] and 'aria-label="Cart"' in files["H.jsx"]
+    files, skipped = overlay([second], src)
+    assert skipped == [2] and files == {}
+
+
+def test_patch_using_an_undefined_class_is_flagged():
+    src = {"src/styles.css": ".btn { color: red } .muted { margin: .5rem }", "index.html": "<html></html>"}
+    edits = [{"file": "a.jsx", "find": "<select>",
+              "replace": '<label className="sr-only">Sort</label><select className="btn">'}]
+    assert undefined_classes(edits, src) == ["sr-only"]
+    assert "no visually hidden class" in style_notes(src)
+    assert undefined_classes(edits, {**src, "src/index.css": "@tailwind base;"}) == []
+    assert 'class "sr-only"' in style_notes({"src/styles.css": ".sr-only { position: absolute }"})
+
+
+def test_gemini_moves_busy_models_back_and_skips_missing_ones(monkeypatch):
+    monkeypatch.setattr(llm.Gemini, "skip_until", {})
+    monkeypatch.setattr(llm.Gemini, "demoted_until", {})
+    calls = []
+
+    def fake(self, model, system, prompt, images):
+        calls.append(model)
+        if model == "a":
+            raise llm.RateLimited("a 503: high demand")
+        if model == "b":
+            raise httpx.ReadTimeout("timed out")
+        if model == "c":
+            raise llm.NotFound("c not available (404)")
+        return {"ok": True}
+
+    monkeypatch.setattr(llm.Gemini, "_call_model", fake)
+    g = llm.Gemini("gemini", "a,b,c,d", "key", True, llm._Pacer(0))
+    assert g.call("s", "p", []) == {"ok": True} and g.last_model == "d"
+    assert calls == ["a", "b", "c", "d"]
+    assert g.order() == ["d", "a", "b"]  # busy ones last, the missing one gone

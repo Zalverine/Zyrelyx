@@ -43,11 +43,19 @@ def _check(r: httpx.Response, what: str) -> dict:
     return r.json()
 
 
-def commit_message(rc) -> str:
+def merged_with(run, rc) -> list:
+    """Root causes folded into this one because its patch fixes them too."""
+    return [o for o in getattr(run, "root_causes", None) or []
+            if o.status == "merged" and (o.verification or {}).get("merged_into") == rc.id]
+
+
+def commit_message(rc, also=()) -> str:
     v = rc.verification or {}
     lines = [f"fix(a11y): {rc.title}"[:72], ""]
     if rc.explanation:
         lines += [rc.explanation, ""]
+    if also:
+        lines += ["Also fixes: " + "; ".join(o.title for o in also), ""]
     if "before" in v:
         lines.append(f"Verified by rebuild and re-scan: {v['before']} -> {v['after']} failures "
                      f"({rc.finding_count} on {rc.page_count} pages at scan time).")
@@ -75,7 +83,9 @@ def pr_body(run, included, left_out) -> str:
         how = "computed" if rc.strategy == "computed" else f"model ({(rc.model or {}).get('model', '?')})"
         if rc.decision == "approved":
             how += ", approved"
-        out.append(f"| {rc.title} | {', '.join(rc.rules)} | {ver.get('before', '?')} -> {ver.get('after', '?')} | {how} |")
+        also = merged_with(run, rc)
+        title = rc.title + (f" (also: {'; '.join(o.title for o in also)})" if also else "")
+        out.append(f"| {title} | {', '.join(rc.rules)} | {ver.get('before', '?')} -> {ver.get('after', '?')} | {how} |")
     if left_out:
         out += ["", "### Not included: needs a person", ""]
         for rc in left_out:
@@ -111,14 +121,18 @@ def open_pull_request(run, included: list, left_out: list, ws, token: str,
             touched = list(dict.fromkeys(e["file"] for e in rc.edits))
             for f in touched:
                 before = contents.get(f, ws.read(f))
-                contents[f] = apply_edits(before, [e for e in rc.edits if e["file"] == f])
+                try:
+                    contents[f] = apply_edits(before, [e for e in rc.edits if e["file"] == f])
+                except ValueError as exc:
+                    raise GitHubError(f"the patch for '{rc.title}' only applies on top of a patch that is "
+                                      f"not included; approve that one too or leave this one out ({exc})") from exc
             new_tree = _check(gh.post(f"{repo}/git/trees", json={
                 "base_tree": tree,
                 "tree": [{"path": prefix + f, "mode": "100644", "type": "blob", "content": contents[f]}
                          for f in touched],
             }), "creating a tree")["sha"]
             commit = _check(gh.post(f"{repo}/git/commits", json={
-                "message": commit_message(rc), "tree": new_tree, "parents": [parent],
+                "message": commit_message(rc, merged_with(run, rc)), "tree": new_tree, "parents": [parent],
             }), "creating a commit")["sha"]
             commits.append({"root_cause": rc.id, "sha": commit})
             parent, tree = commit, new_tree

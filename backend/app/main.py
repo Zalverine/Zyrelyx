@@ -360,9 +360,11 @@ def download_patch(run_id: str, include: str = "accepted") -> PlainTextResponse:
             raise HTTPException(410, str(exc)) from exc
         files = {e["file"] for rc in chosen for e in rc.edits}
         sources = {f: ws.read(f) for f in files}
-        patched = overlay(chosen, sources)
+        patched, skipped = overlay(chosen, sources)
         body = "".join(unified(f, sources[f], patched[f]) for f in sorted(patched))
-        header = "".join(f"# {rc.id}: {rc.title}\n" for rc in chosen)
+        header = "".join(f"# {rc.id}: {rc.title}\n" for rc in chosen if rc.id not in skipped)
+        header += "".join(f"# left out {rc.id}: {rc.title} (it only applies on top of a patch that is not included)\n"
+                          for rc in chosen if rc.id in skipped)
     return PlainTextResponse(
         header + body,
         headers={"Content-Disposition": f'attachment; filename="a11ypilot-{run_id}.patch"'},
@@ -386,7 +388,8 @@ def create_pull_request(run_id: str) -> dict:
         if existing:
             return existing
         included = accepted(run)
-        left_out = [rc for rc in run.root_causes if rc not in included and rc.decision != "rejected"]
+        left_out = [rc for rc in run.root_causes
+                    if rc not in included and rc.decision != "rejected" and rc.status != "merged"]
         try:
             ws = workspace.open_existing(run_id, (run.stats or {}).get("source") or {})
             result = github.open_pull_request(run, included, left_out, ws, os.getenv("GITHUB_TOKEN", ""))

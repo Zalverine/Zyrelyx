@@ -1,6 +1,6 @@
 """Model layer: free-tier providers behind one interface, with fallback, caching and pacing.
 
-Order: Gemini (JSON mode, vision) -> Groq -> OpenRouter, using whichever keys are set.
+Order: Gemini (JSON mode, vision; several models) -> Groq -> OpenRouter, using whichever keys are set.
 Every response is cached in Postgres by a hash of the request, so re-running a
 remediation on unchanged code costs no model calls.
 """
@@ -120,30 +120,55 @@ class NotFound(RuntimeError):
     pass
 
 
+# One slow request must not hold a run for long: fixes usually take 5-20 s.
+TIMEOUT = httpx.Timeout(float(os.getenv("LLM_TIMEOUT_S", "45")), connect=10)
+OVERLOAD_COOLDOWN_S = 120
+ATTEMPTS = 3  # passes over the whole provider chain, with a pause between them
+
+
 class Gemini(Provider):
     """Tries each configured Gemini model in turn; quotas are per model.
 
-    A model that answers 404, 403 or a 429 with a zero or daily quota (for example a Pro
-    model on a free key) is skipped for an hour instead of costing a request on every call.
+    A model that is gone or has no quota left today (404, 403, a 429 naming a zero or daily
+    limit, for example a Pro model on a free key) is skipped for an hour. A model that is
+    overloaded (503, a per-minute 429, a timeout) moves to the back of the list for two
+    minutes, so the next call starts with a model that answered instead of waiting on it again.
     """
 
     skip_until: dict = {}
+    demoted_until: dict = {}
+
+    def order(self) -> list[str]:
+        now = time.time()
+        models = [m.strip() for m in self.model.split(",") if m.strip()]
+        usable = [m for m in models if self.skip_until.get(m, 0) <= now]
+        return sorted(usable, key=lambda m: self.demoted_until.get(m, 0) > now)  # stable: keeps preference order
 
     def call(self, system, prompt, images):
         errors = []
-        for model in [m.strip() for m in self.model.split(",") if m.strip()]:
-            if self.skip_until.get(model, 0) > time.time():
-                continue
+        for model in self.order():
             try:
                 data = self._call_model(model, system, prompt, images)
-                self.last_model = model
-                return data
-            except (RateLimited, NotFound) as exc:
+            except NotFound as exc:
                 errors.append(str(exc))
+                self.skip_until[model] = time.time() + 3600
+            except RateLimited as exc:
+                errors.append(str(exc)[:200])
                 text = str(exc).lower()
-                if isinstance(exc, NotFound) or "limit: 0" in text or "perday" in text or "403" in text:
+                if "limit: 0" in text or "perday" in text:
                     self.skip_until[model] = time.time() + 3600
-        raise RateLimited("; ".join(errors) or "every Gemini model is in its cool-down")
+                else:
+                    self.demoted_until[model] = time.time() + OVERLOAD_COOLDOWN_S
+            except httpx.TransportError as exc:  # timeouts and dropped connections
+                errors.append(f"{model}: {type(exc).__name__}")
+                self.demoted_until[model] = time.time() + OVERLOAD_COOLDOWN_S
+            except (ValueError, KeyError, IndexError) as exc:  # unusable answer: try the next model
+                errors.append(f"{model}: {exc}"[:200])
+            else:
+                self.last_model = model
+                self.demoted_until.pop(model, None)
+                return data
+        raise RateLimited("; ".join(errors) or "every Gemini model is unavailable for the next hour")
 
     def _call_model(self, model, system, prompt, images):
         parts = [{"text": prompt}] + [
@@ -155,8 +180,8 @@ class Gemini(Provider):
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=90)
-        if r.status_code in (429, 503):
+        r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=TIMEOUT)
+        if r.status_code in (429, 500, 503):
             raise RateLimited(f"{model} {r.status_code}: {r.text[:300]}")
         if r.status_code in (403, 404):
             raise NotFound(f"{model} not available ({r.status_code})")
@@ -183,9 +208,9 @@ class OpenAICompatible(Provider):
             f"{self.base_url}/chat/completions",
             json=body,
             headers={"Authorization": f"Bearer {self.key}"},
-            timeout=90,
+            timeout=TIMEOUT,
         )
-        if r.status_code in (429, 503):
+        if r.status_code in (429, 500, 503):
             raise RateLimited(f"{self.name} {r.status_code}")
         r.raise_for_status()
         return _parse_json(r.json()["choices"][0]["message"]["content"])
@@ -199,10 +224,14 @@ class OpenRouter(OpenAICompatible):
     base_url = "https://openrouter.ai/api/v1"
 
 
+# Strongest first. Each model has its own free quota, so a longer list survives more busy periods.
+DEFAULT_GEMINI_MODELS = "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+
+
 def _providers() -> list[Provider]:
     out: list[Provider] = []
     if os.getenv("GEMINI_API_KEY"):
-        out.append(Gemini("gemini", os.getenv("GEMINI_MODELS", "gemini-3.5-flash,gemini-3.1-flash-lite,gemini-2.5-flash"), os.environ["GEMINI_API_KEY"], True,
+        out.append(Gemini("gemini", os.getenv("GEMINI_MODELS", DEFAULT_GEMINI_MODELS), os.environ["GEMINI_API_KEY"], True,
                           _Pacer(float(os.getenv("GEMINI_MIN_INTERVAL_S", "6.5")))))
     if os.getenv("GROQ_API_KEY"):
         out.append(Groq("groq", os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"), os.environ["GROQ_API_KEY"], False,
@@ -251,7 +280,7 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
     if not chain:
         raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)")
     errors = []
-    for attempt in range(2):
+    for attempt in range(ATTEMPTS):
         for p in chain:
             try:
                 p.pacer.wait()
@@ -269,6 +298,6 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
                 s.merge(LLMCache(key=key, provider=p.name, model=model, response=json.dumps(data)))
             _log_call(purpose, p.name, model, True, latency_ms=ms)
             return LLMResult(data, p.name, model, False, ms)
-        if attempt == 0:
-            time.sleep(15)  # every provider failed: back off once, then try the chain again
+        if attempt < ATTEMPTS - 1:
+            time.sleep(20 * (attempt + 1))  # every provider failed: back off, then try the chain again
     raise LLMUnavailable("; ".join(errors[-3:]))

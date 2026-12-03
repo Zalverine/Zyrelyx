@@ -22,6 +22,7 @@ import statistics
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -29,11 +30,29 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def api(base: str, path: str, body: dict | None = None) -> dict | list:
-    req = urllib.request.Request(base + path, method="POST" if body is not None else "GET",
-                                 data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    """Calls the API. A GET is retried, so one slow poll while the machine is busy (or the API
+    container restarting while workers are rescaled) doesn't throw away a long benchmark.
+    Only how the script polls changes: every timing comes from Postgres, not from these calls."""
+    tries = 1 if body is not None else 5
+    for attempt in range(tries):
+        req = urllib.request.Request(base + path, method="POST" if body is not None else "GET",
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"content-type": "application/json"})
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.load(r)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            if attempt == tries - 1:
+                raise
+            print(f"  (GET {path} failed: {exc}; retrying)", flush=True)
+            time.sleep(2 * (attempt + 1))
+            continue
+        took = time.monotonic() - t0
+        if took > 5:
+            print(f"  (slow API call: {path} took {took:.1f} s)", flush=True)
+        return data
+    raise AssertionError("unreachable")
 
 
 def compose(args: list[str], files: list[str]) -> str:
@@ -45,7 +64,10 @@ def scale(n: int, files: list[str], base: str) -> None:
     compose(["up", "-d", "--no-build", "--scale", f"worker={n}", "worker"], files)
     deadline = time.time() + 180
     while time.time() < deadline:
-        names = [w["name"] for w in api(base, "/api/workers") if w["name"].startswith("worker@")]
+        try:
+            names = [w["name"] for w in api(base, "/api/workers") if w["name"].startswith("worker@")]
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            names = []  # the API may be restarting after `compose up`
         if len(names) == n:
             return
         time.sleep(2)
@@ -168,18 +190,22 @@ def main():
             runs.append(s)
             print(f"  run {r + 1}: {s['pages_done']} pages in {s['elapsed_s']} s = {s['pages_per_s']} pages/s")
         results["series"].append({"workers": n, "runs": runs})
+        save(results, args.out)  # after every setting, so a crash later keeps what was measured
     if args.kill:
         print("== kill test")
         results["kill_test"] = kill_test(args.base, args.url, args.max_pages, files)
         print("  ", results["kill_test"])
     results["finished_at"] = datetime.now(timezone.utc).isoformat()
-
-    os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.out, "results.json"), "w") as f:
-        json.dump(results, f, indent=2)
-    with open(os.path.join(args.out, "RESULTS.md"), "w") as f:
-        f.write(report(results))
+    save(results, args.out)
     print(report(results))
+
+
+def save(results: dict, out: str) -> None:
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "results.json"), "w") as f:
+        json.dump(results, f, indent=2)
+    with open(os.path.join(out, "RESULTS.md"), "w") as f:
+        f.write(report(results))
 
 
 def report(res: dict) -> str:

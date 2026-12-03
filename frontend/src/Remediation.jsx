@@ -102,7 +102,12 @@ function RunView({ id }) {
   const m = run.stats?.model
   const causes = run.root_causes || []
   const byTier = { safe: [], approve: [], human: [] }
-  causes.forEach((rc) => {
+  // A root cause another patch also fixes is shown inside that patch's card.
+  const mergedInto = {}
+  causes.filter((rc) => rc.status === 'merged').forEach((rc) => {
+    ;(mergedInto[rc.verification?.merged_into] ||= []).push(rc)
+  })
+  causes.filter((rc) => rc.status !== 'merged').forEach((rc) => {
     // A patch that failed verification or never existed is a person's job, whatever its tier.
     const tier = ['rejected', 'no_patch'].includes(rc.status) ? 'human' : rc.tier
     ;(byTier[tier] || byTier.human).push(rc)
@@ -145,7 +150,7 @@ function RunView({ id }) {
             {TIER[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length}) · {TIER[tier].blurb}</span>
           </h3>
           <ul className="space-y-2">
-            {byTier[tier].map((rc) => <RootCauseCard key={rc.id} rc={rc} onChange={refresh} />)}
+            {byTier[tier].map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} onChange={refresh} />)}
           </ul>
         </div>
       ))}
@@ -233,7 +238,7 @@ function Stat({ label, value, hint }) {
   )
 }
 
-function RootCauseCard({ rc, onChange }) {
+function RootCauseCard({ rc, also = [], onChange }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   async function decide(decision) {
@@ -253,6 +258,7 @@ function RootCauseCard({ rc, onChange }) {
             {ver.before != null && ` · re-scan ${ver.before} → ${ver.after}`}
             {rc.decision === 'approved' && ' · approved'}
             {rc.decision === 'rejected' && ' · rejected by you'}
+            {also.length > 0 && ` · also fixes ${also.length} other root cause${also.length > 1 ? 's' : ''}`}
           </span>
         </span>
         <span aria-hidden="true" className="text-slate-500">{open ? '−' : '+'}</span>
@@ -262,6 +268,14 @@ function RootCauseCard({ rc, onChange }) {
           {rc.explanation && <p>{rc.explanation}</p>}
           {rc.question && <p className="rounded bg-violet-50 p-2 text-violet-900"><b>Question:</b> {rc.question}</p>}
           {ver.reason && <p className="rounded bg-red-50 p-2 text-red-800"><b>Rejected:</b> {ver.reason}</p>}
+          {also.length > 0 && (
+            <div className="rounded bg-slate-50 p-2 text-xs text-slate-700">
+              <b>Also fixes</b> (counted in the re-scan above):
+              <ul className="mt-1 list-disc pl-5">
+                {also.map((o) => <li key={o.id}>{o.title} · {o.finding_count} failure{o.finding_count === 1 ? '' : 's'}</li>)}
+              </ul>
+            </div>
+          )}
           {rc.locations?.length > 0 && (
             <p className="text-xs text-slate-600">
               Source: {rc.locations.slice(0, 5).map((l) => `${l.src} (×${l.count})`).join(', ')}
