@@ -121,18 +121,29 @@ class NotFound(RuntimeError):
 
 
 class Gemini(Provider):
-    """Tries each configured Gemini model in turn; free-tier quotas are per model."""
+    """Tries each configured Gemini model in turn; quotas are per model.
+
+    A model that answers 404, 403 or a 429 with a zero or daily quota (for example a Pro
+    model on a free key) is skipped for an hour instead of costing a request on every call.
+    """
+
+    skip_until: dict = {}
 
     def call(self, system, prompt, images):
         errors = []
         for model in [m.strip() for m in self.model.split(",") if m.strip()]:
+            if self.skip_until.get(model, 0) > time.time():
+                continue
             try:
                 data = self._call_model(model, system, prompt, images)
                 self.last_model = model
                 return data
             except (RateLimited, NotFound) as exc:
                 errors.append(str(exc))
-        raise RateLimited("; ".join(errors))
+                text = str(exc).lower()
+                if isinstance(exc, NotFound) or "limit: 0" in text or "perday" in text or "403" in text:
+                    self.skip_until[model] = time.time() + 3600
+        raise RateLimited("; ".join(errors) or "every Gemini model is in its cool-down")
 
     def _call_model(self, model, system, prompt, images):
         parts = [{"text": prompt}] + [
@@ -146,9 +157,9 @@ class Gemini(Provider):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=90)
         if r.status_code in (429, 503):
-            raise RateLimited(f"{model} {r.status_code}")
-        if r.status_code == 404:
-            raise NotFound(f"{model} not available")
+            raise RateLimited(f"{model} {r.status_code}: {r.text[:300]}")
+        if r.status_code in (403, 404):
+            raise NotFound(f"{model} not available ({r.status_code})")
         r.raise_for_status()
         cand = r.json()["candidates"][0]
         text = "".join(p.get("text", "") for p in cand["content"]["parts"])
