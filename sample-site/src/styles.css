@@ -1,0 +1,53 @@
+/*
+ * BrightCart design tokens.
+ * KNOWN ISSUES (intentional, for the A11yPilot demo):
+ *  --color-muted and --color-brand fail WCAG AA contrast on white.
+ */
+:root {
+  --color-text: #1d1d1f;
+  --color-muted: #a3a3a3;
+  --color-brand: #7fb3ff;
+  --color-brand-text: #ffffff;
+  --color-surface: #ffffff;
+  --color-border: #e5e5e5;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; color: var(--color-text); background: var(--color-surface); }
+a { color: inherit; }
+.container { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+
+.header { border-bottom: 1px solid var(--color-border); }
+.header .container { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+.logo { font-weight: 800; font-size: 20px; text-decoration: none; }
+.nav { display: flex; gap: 18px; }
+.nav a { text-decoration: none; color: var(--color-muted); }
+.icon-btn { background: none; border: 1px solid var(--color-border); border-radius: 8px; width: 40px; height: 40px; cursor: pointer; }
+.menu { position: absolute; right: 20px; top: 64px; background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius); padding: 12px; }
+.menu a { display: block; padding: 6px 4px; color: var(--color-muted); }
+
+.hero { position: relative; margin: 24px 0; }
+.hero img { width: 100%; border-radius: var(--radius); display: block; }
+.hero-text { position: absolute; left: 32px; bottom: 32px; color: #fff; }
+
+.muted { color: var(--color-muted); }
+.btn { background: var(--color-brand); color: var(--color-brand-text); border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; }
+.card { border: 1px solid var(--color-border); border-radius: var(--radius); overflow: hidden; }
+.card img { width: 100%; display: block; }
+.card-body { padding: 12px; }
+.card-meta { color: var(--color-muted); font-size: 14px; }
+
+.form { display: grid; gap: 12px; max-width: 420px; }
+.form input, .form select, .form textarea { padding: 10px; border: 1px solid var(--color-border); border-radius: 8px; font: inherit; }
+
+.footer { margin-top: 48px; border-top: 1px solid var(--color-border); padding: 24px 0; color: var(--color-muted); font-size: 14px; }
+.footer a { color: var(--color-muted); }
+.social { display: flex; gap: 12px; margin-top: 8px; }
+
+.faq-item { border-bottom: 1px solid var(--color-border); padding: 12px 0; }
+.faq-q { background: none; border: 0; font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+table { border-collapse: collapse; width: 100%; }
+td { border: 1px solid var(--color-border); padding: 10px; }

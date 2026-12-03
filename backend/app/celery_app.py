@@ -1,0 +1,27 @@
+"""Celery application.
+
+Reliability settings matter for the kill-a-worker demo:
+- acks_late: a page job is acknowledged only after it finishes, so a worker that dies
+  mid-page leaves the message unacknowledged.
+- visibility_timeout: Redis hands unacknowledged messages to another worker after this
+  many seconds (kept just above the hard task time limit).
+- prefetch_multiplier=1: a worker holds at most one job it is not yet running, so work
+  spreads evenly when workers are added.
+"""
+
+from celery import Celery
+
+from .config import REDIS_URL
+
+celery_app = Celery("a11ypilot", broker=REDIS_URL, backend=None, include=["app.tasks"])
+celery_app.conf.update(
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    worker_prefetch_multiplier=1,
+    broker_transport_options={"visibility_timeout": 40},
+    task_soft_time_limit=30,
+    task_time_limit=35,
+    task_default_queue="pages",
+    broker_connection_retry_on_startup=True,
+    worker_hijack_root_logger=False,
+)

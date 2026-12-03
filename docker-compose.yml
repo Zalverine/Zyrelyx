@@ -1,0 +1,59 @@
+# Full A11yPilot stack. Scale browser workers with:
+#   docker compose up -d --scale worker=4
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: a11y
+      POSTGRES_PASSWORD: a11y
+      POSTGRES_DB: a11ypilot
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U a11y -d a11ypilot"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    environment: &backend-env
+      DATABASE_URL: postgresql+psycopg://a11y:a11y@postgres:5432/a11ypilot
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_PRIVATE_HOSTS: sample-site
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: ./backend
+    command: celery -A app.celery_app worker --concurrency 1 --loglevel info -n worker@%h
+    environment: *backend-env
+    depends_on:
+      api: { condition: service_started }
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: "512mb"
+    mem_limit: 1g
+    cpus: 1.0
+
+  frontend:
+    build: ./frontend
+    depends_on: [api]
+    ports:
+      - "8080:8080"
+
+  sample-site:
+    build: ./sample-site
+    ports:
+      - "4173:4173"
+
+volumes:
+  pgdata:
