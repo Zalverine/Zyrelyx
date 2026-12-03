@@ -1,0 +1,1500 @@
+{
+  "id": "bed2de50cb57",
+  "scan_id": "2befe5186e75",
+  "repo_url": null,
+  "stage": "done",
+  "error": null,
+  "events": [
+    {
+      "t": 0.1,
+      "stage": "preparing",
+      "msg": "Fetching source (bundled sample site)"
+    },
+    {
+      "t": 0.9,
+      "stage": "preparing",
+      "msg": "Verifying 15 representative pages of 212 (at most 3 per page template)"
+    },
+    {
+      "t": 4.5,
+      "stage": "preparing",
+      "msg": "Installed dependencies in 4s"
+    },
+    {
+      "t": 4.6,
+      "stage": "baseline",
+      "msg": "Building an instrumented copy and scanning 15 pages"
+    },
+    {
+      "t": 32.2,
+      "stage": "analysing",
+      "msg": "553 violations on 15 pages; 523 traced to a source line; 2 need a human review"
+    },
+    {
+      "t": 32.2,
+      "stage": "clustering",
+      "msg": "Grouped 553 violations into 22 root causes"
+    },
+    {
+      "t": 32.2,
+      "stage": "remediating",
+      "msg": "Writing fixes: computed fixes first, then one model call per file"
+    },
+    {
+      "t": 68.6,
+      "stage": "remediating",
+      "msg": "src/components/Header.jsx: 3 root causes, gemini in 11503 ms"
+    },
+    {
+      "t": 75.2,
+      "stage": "remediating",
+      "msg": "src/pages/Home.jsx: 2 root causes, gemini in 6571 ms"
+    },
+    {
+      "t": 92.7,
+      "stage": "remediating",
+      "msg": "src/components/ProductCard.jsx: 2 root causes, gemini in 17473 ms"
+    },
+    {
+      "t": 97.3,
+      "stage": "remediating",
+      "msg": "src/components/Footer.jsx: 2 root causes, gemini in 4568 ms"
+    },
+    {
+      "t": 104.1,
+      "stage": "remediating",
+      "msg": "src/App.jsx: 1 root causes, gemini in 4846 ms"
+    },
+    {
+      "t": 110.4,
+      "stage": "remediating",
+      "msg": "src/pages/Products.jsx: 1 root causes, gemini in 4690 ms"
+    },
+    {
+      "t": 223.0,
+      "stage": "remediating",
+      "msg": "src/pages/About.jsx: 1 root causes, gemini in 5722 ms"
+    },
+    {
+      "t": 238.6,
+      "stage": "remediating",
+      "msg": "src/pages/ProductDetail.jsx: 2 root causes, gemini in 14776 ms"
+    },
+    {
+      "t": 350.0,
+      "stage": "remediating",
+      "msg": "src/pages/Contact.jsx: 1 root causes, gemini in 3857 ms"
+    },
+    {
+      "t": 460.8,
+      "stage": "remediating",
+      "msg": "src/pages/Help.jsx: model unavailable (gemini: The read operation timed out; gemini: gemini-3.8-flash 503: {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This)"
+    },
+    {
+      "t": 486.9,
+      "stage": "remediating",
+      "msg": "src/pages/Account.jsx: model unavailable (gemini: gemini-3.8-flash 503: {\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high )"
+    },
+    {
+      "t": 496.2,
+      "stage": "remediating",
+      "msg": "src/pages/BlogPost.jsx: 2 root causes, gemini in 8340 ms"
+    },
+    {
+      "t": 496.3,
+      "stage": "verifying",
+      "msg": "Round 1: rebuilding with 18 patches and re-scanning 15 pages"
+    },
+    {
+      "t": 518.9,
+      "stage": "done",
+      "msg": "Verified: 553 -> 2 violations with all proposed patches applied"
+    }
+  ],
+  "stats": {
+    "source": {},
+    "baseline": {
+      "build_s": 1.7,
+      "scan_s": 25.8,
+      "pages": 15,
+      "pages_failed": 0,
+      "instrumented": true,
+      "violations": 553,
+      "needs_review": 2,
+      "mapped_to_source": 523
+    },
+    "model": {
+      "calls": 10,
+      "cached": 0,
+      "configured": [
+        "gemini"
+      ]
+    },
+    "verification": {
+      "build_s": 1.2,
+      "scan_s": 21.4,
+      "pages": 15,
+      "pages_failed": 0,
+      "instrumented": true,
+      "violations_before": 553,
+      "violations_after": 2,
+      "new_failures": 0,
+      "rounds": 1,
+      "patches_tested": 18,
+      "patches_rejected": 0
+    }
+  },
+  "created_at": "2026-12-03T12:21:29.430509+00:00",
+  "finished_at": "2026-12-03T12:30:08.610615+00:00",
+  "root_causes": [
+    {
+      "id": 1,
+      "title": "Low colour contrast: design token --color-muted (#a3a3a3)",
+      "family": "contrast",
+      "rules": [
+        "color-contrast"
+      ],
+      "file": "src/styles.css",
+      "locations": [
+        {
+          "src": "src/components/Footer.jsx:8:9",
+          "count": 15
+        },
+        {
+          "src": "src/components/Footer.jsx:9:9",
+          "count": 15
+        },
+        {
+          "src": "src/components/ProductCard.jsx:13:9",
+          "count": 9
+        },
+        {
+          "src": "src/pages/Blog.jsx:12:11",
+          "count": 3
+        },
+        {
+          "src": "src/pages/Pricing.jsx:15:15",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:11:7",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:16:11",
+          "count": 3
+        },
+        {
+          "src": "src/pages/BlogPost.jsx:11:7",
+          "count": 3
+        },
+        {
+          "src": "src/pages/Home.jsx:17:7",
+          "count": 1
+        },
+        {
+          "src": "src/pages/Products.jsx:9:7",
+          "count": 1
+        }
+      ],
+      "finding_count": 217,
+      "page_count": 15,
+      "tier": "safe",
+      "strategy": "computed",
+      "status": "verified",
+      "decision": "auto",
+      "explanation": "--color-muted (#a3a3a3) is the colour behind 217 contrast failures on 15 pages. Changing it once to #757575 keeps the hue and raises the lowest contrast from 2.52:1 to 4.61:1 against every background it is used on.",
+      "question": null,
+      "diff": "--- a/src/styles.css\n+++ b/src/styles.css\n@@ -5,7 +5,7 @@\n  */\n :root {\n   --color-text: #1d1d1f;\n-  --color-muted: #a3a3a3;\n+  --color-muted: #757575;\n   --color-brand: #7fb3ff;\n   --color-brand-text: #ffffff;\n   --color-surface: #ffffff;\n",
+      "verification": {
+        "before": 217,
+        "after": 0
+      },
+      "model": null,
+      "samples": [
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<a href=\"/products\">Shop</a>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.52 (foreground color: #a3a3a3, background color: #ffffff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": null,
+          "state": "initial",
+          "target": [
+            ".nav > a[href$=\"products\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<a href=\"/blog\">Journal</a>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.52 (foreground color: #a3a3a3, background color: #ffffff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"blog\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<a href=\"/pricing\">Membership</a>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.52 (foreground color: #a3a3a3, background color: #ffffff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"pricing\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<a href=\"/about\">About</a>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.52 (foreground color: #a3a3a3, background color: #ffffff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": null,
+          "state": "initial",
+          "target": [
+            ".nav > a[href$=\"about\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 2,
+      "title": "Content outside landmark regions: wrapper at src/App.jsx:20:7",
+      "family": "landmarks",
+      "rules": [
+        "landmark-one-main",
+        "region"
+      ],
+      "file": "src/App.jsx",
+      "locations": [
+        {
+          "src": "src/components/ProductCard.jsx:12:9",
+          "count": 9
+        },
+        {
+          "src": "src/components/ProductCard.jsx:13:9",
+          "count": 9
+        },
+        {
+          "src": "src/App.jsx:20:7",
+          "count": 6
+        },
+        {
+          "src": "src/pages/Pricing.jsx:15:15",
+          "count": 3
+        },
+        {
+          "src": "src/pages/Pricing.jsx:16:15",
+          "count": 3
+        },
+        {
+          "src": "src/pages/Pricing.jsx:17:15",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:11:7",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:13:9",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:15:11",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:16:11",
+          "count": 3
+        }
+      ],
+      "finding_count": 98,
+      "page_count": 15,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The main page content is wrapped in a generic div instead of a <main> landmark. Changing this to <main> ensures all page content is contained within a proper landmark region.",
+      "question": null,
+      "diff": "--- a/src/App.jsx\n+++ b/src/App.jsx\n@@ -17,7 +17,7 @@\n   return (\n     <>\n       <Header />\n-      <div className=\"container\">\n+      <main className=\"container\">\n         <Routes>\n           <Route path=\"/\" element={<Home />} />\n           <Route path=\"/products\" element={<Products />} />\n@@ -31,7 +31,7 @@\n           <Route path=\"/help\" element={<Help />} />\n           <Route path=\"*\" element={<h1>Page not found</h1>} />\n         </Routes>\n-      </div>\n+      </main>\n       <Footer />\n     </>\n   )\n",
+      "verification": {
+        "before": 98,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 4846,
+        "images": 0
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<div class=\"hero\" data-a11y-src=\"src/pages/Home.jsx:9:7\">",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/pages/Home.jsx:9:7",
+          "state": "initial",
+          "target": [
+            ".hero"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<h4 data-a11y-src=\"src/pages/Home.jsx:16:7\">Bestsellers</h4>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/pages/Home.jsx:16:7",
+          "state": "initial",
+          "target": [
+            "h4"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<p class=\"muted\" data-a11y-src=\"src/pages/Home.jsx:17:7\">Our most-loved pieces this season.</p>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/pages/Home.jsx:17:7",
+          "state": "initial",
+          "target": [
+            ".muted"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<a href=\"/products/1\"><img src=\"/img/product-1.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\"></a>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"products/1\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 3,
+      "title": "Buttons or links with no accessible name in src/components/Header.jsx",
+      "family": "control-name",
+      "rules": [
+        "button-name",
+        "link-name"
+      ],
+      "file": "src/components/Header.jsx",
+      "locations": [
+        {
+          "src": "src/components/Header.jsx:18:11",
+          "count": 15
+        },
+        {
+          "src": "src/components/Header.jsx:19:11",
+          "count": 15
+        },
+        {
+          "src": "src/components/Header.jsx:27:15",
+          "count": 15
+        }
+      ],
+      "finding_count": 45,
+      "page_count": 15,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Added aria-labels to icon-only buttons and the cart link to provide accessible names for screen reader users.",
+      "question": null,
+      "diff": "--- a/src/components/Header.jsx\n+++ b/src/components/Header.jsx\n@@ -15,8 +15,8 @@\n           <Link to=\"/about\">About</Link>\n         </div>\n         <div>\n-          <button className=\"icon-btn\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><circle cx=\"7\" cy=\"7\" r=\"5\" stroke=\"#333\" fill=\"none\" /></svg></button>{' '}\n-          <button className=\"icon-btn\" aria-expanded={open} onClick={() => setOpen(!open)}>\n+          <button className=\"icon-btn\" aria-label=\"Search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><circle cx=\"7\" cy=\"7\" r=\"5\" stroke=\"#333\" fill=\"none\" /></svg></button>{' '}\n+          <button className=\"icon-btn\" aria-label=\"Menu\" aria-expanded={open} onClick={() => setOpen(!open)}>\n             <svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M2 4h12M2 8h12M2 12h12\" stroke=\"#333\" /></svg>\n           </button>\n           {open && (\n@@ -24,7 +24,7 @@\n               <Link to=\"/account\">Account</Link>\n               <Link to=\"/contact\">Contact</Link>\n               <Link to=\"/help\">Help</Link>\n-              <a href=\"/cart\"><img src=\"/img/product-1.svg\" width=\"24\" height=\"16\" /></a>\n+              <a href=\"/cart\" aria-label=\"Cart\"><img src=\"/img/product-1.svg\" width=\"24\" height=\"16\" alt=\"\" /></a>\n             </div>\n           )}\n         </div>\n",
+      "verification": {
+        "before": 45,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 11503,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "button-name",
+          "html": "<button class=\"icon-btn\" data-a11y-src=\"src/components/Header.jsx:18:11\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" data-a11y-src=\"src/components/Header.jsx:18:40\"><circle cx=\"7\" cy=\"7\" r=\"5\" stroke=\"#333\" fill=\"none\" data-a11y-src=\"src/components/Header.jsx:18:88\"></circle></svg></button>",
+          "summary": "Fix any of the following:\n  Element does not have inner text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  El",
+          "src": "src/components/Header.jsx:18:11",
+          "state": "initial",
+          "target": [
+            ".icon-btn:nth-child(1)"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "button-name",
+          "html": "<button class=\"icon-btn\" aria-expanded=\"false\" data-a11y-src=\"src/components/Header.jsx:19:11\">",
+          "summary": "Fix any of the following:\n  Element does not have inner text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  El",
+          "src": "src/components/Header.jsx:19:11",
+          "state": "initial",
+          "target": [
+            ".icon-btn:nth-child(2)"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"/cart\" data-a11y-src=\"src/components/Header.jsx:27:15\"><img src=\"/img/product-1.svg\" width=\"24\" height=\"16\" data-a11y-src=\"src/components/Header.jsx:27:31\"></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": "src/components/Header.jsx:27:15",
+          "state": "interaction",
+          "target": [
+            ".menu > a[href$=\"cart\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 4,
+      "title": "Content outside landmark regions: wrapper at src/components/Header.jsx:8:5",
+      "family": "landmarks",
+      "rules": [
+        "region"
+      ],
+      "file": "src/components/Header.jsx",
+      "locations": [
+        {
+          "src": "src/components/Header.jsx:11:9",
+          "count": 15
+        },
+        {
+          "src": "src/components/Header.jsx:23:13",
+          "count": 15
+        }
+      ],
+      "finding_count": 45,
+      "page_count": 15,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Wrapped the header content in a <header> element and the navigation links in a <nav> element to provide proper landmark regions.",
+      "question": null,
+      "diff": "--- a/src/components/Header.jsx\n+++ b/src/components/Header.jsx\n@@ -5,15 +5,15 @@\n export default function Header() {\n   const [open, setOpen] = useState(false)\n   return (\n-    <div className=\"header\">\n+    <header className=\"header\">\n       <div className=\"container\">\n         <Link className=\"logo\" to=\"/\">BrightCart</Link>\n-        <div className=\"nav\">\n+        <nav className=\"nav\">\n           <Link to=\"/products\">Shop</Link>\n           <Link to=\"/blog\">Journal</Link>\n           <Link to=\"/pricing\">Membership</Link>\n           <Link to=\"/about\">About</Link>\n-        </div>\n+        </nav>\n         <div>\n           <button className=\"icon-btn\" aria-label=\"Search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><circle cx=\"7\" cy=\"7\" r=\"5\" stroke=\"#333\" fill=\"none\" /></svg></button>{' '}\n           <button className=\"icon-btn\" aria-label=\"Menu\" aria-expanded={open} onClick={() => setOpen(!open)}>\n@@ -29,6 +29,6 @@\n           )}\n         </div>\n       </div>\n-    </div>\n+    </header>\n   )\n }\n",
+      "verification": {
+        "before": 45,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 11503,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<a class=\"logo\" href=\"/\">BrightCart</a>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": null,
+          "state": "initial",
+          "target": [
+            ".logo"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<div class=\"nav\" data-a11y-src=\"src/components/Header.jsx:11:9\"><a href=\"/products\">Shop</a><a href=\"/blog\">Journal</a><a href=\"/pricing\">Membership</a><a href=\"/about\">About</a></div>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/components/Header.jsx:11:9",
+          "state": "initial",
+          "target": [
+            ".nav"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<div class=\"menu\" data-a11y-src=\"src/components/Header.jsx:23:13\">",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/components/Header.jsx:23:13",
+          "state": "interaction",
+          "target": [
+            ".menu"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 5,
+      "title": "Buttons or links with no accessible name in src/components/Footer.jsx",
+      "family": "control-name",
+      "rules": [
+        "link-name"
+      ],
+      "file": "src/components/Footer.jsx",
+      "locations": [
+        {
+          "src": "src/components/Footer.jsx:13:11",
+          "count": 15
+        },
+        {
+          "src": "src/components/Footer.jsx:14:11",
+          "count": 15
+        }
+      ],
+      "finding_count": 30,
+      "page_count": 15,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Added aria-label attributes to social media links to provide accessible names for screen reader users.",
+      "question": null,
+      "diff": "--- a/src/components/Footer.jsx\n+++ b/src/components/Footer.jsx\n@@ -10,8 +10,8 @@\n           <Link to=\"/about\">About</Link> · <Link to=\"/contact\">Contact</Link> · <Link to=\"/help\">Help</Link>\n         </p>\n         <div className=\"social\">\n-          <a href=\"https://example.com/brightcart\"><svg width=\"20\" height=\"20\"><rect width=\"20\" height=\"20\" fill=\"#999\" /></svg></a>\n-          <a href=\"https://example.org/brightcart\"><svg width=\"20\" height=\"20\"><circle cx=\"10\" cy=\"10\" r=\"10\" fill=\"#999\" /></svg></a>\n+          <a href=\"https://example.com/brightcart\" aria-label=\"Visit our Facebook page\"><svg width=\"20\" height=\"20\"><rect width=\"20\" height=\"20\" fill=\"#999\" /></svg></a>\n+          <a href=\"https://example.org/brightcart\" aria-label=\"Visit our Twitter page\"><svg width=\"20\" height=\"20\"><circle cx=\"10\" cy=\"10\" r=\"10\" fill=\"#999\" /></svg></a>\n         </div>\n       </div>\n     </div>\n",
+      "verification": {
+        "before": 30,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 4568,
+        "images": 0
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"https://example.com/brightcart\" data-a11y-src=\"src/components/Footer.jsx:13:11\"><svg width=\"20\" height=\"20\" data-a11y-src=\"src/components/Footer.jsx:13:52\"><rect width=\"20\" height=\"20\" fill=\"#999\" data-a11y-src=\"src/components/Footer.jsx:13:80\"></rect></svg></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": "src/components/Footer.jsx:13:11",
+          "state": "initial",
+          "target": [
+            "a[href$=\"brightcart\"]:nth-child(1)"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"https://example.org/brightcart\" data-a11y-src=\"src/components/Footer.jsx:14:11\"><svg width=\"20\" height=\"20\" data-a11y-src=\"src/components/Footer.jsx:14:52\"><circle cx=\"10\" cy=\"10\" r=\"10\" fill=\"#999\" data-a11y-src=\"src/components/Footer.jsx:14:80\"></circle></svg></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": "src/components/Footer.jsx:14:11",
+          "state": "initial",
+          "target": [
+            "a[href$=\"brightcart\"]:nth-child(2)"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 6,
+      "title": "Content outside landmark regions: wrapper at src/components/Footer.jsx:6:5",
+      "family": "landmarks",
+      "rules": [
+        "region"
+      ],
+      "file": "src/components/Footer.jsx",
+      "locations": [
+        {
+          "src": "src/components/Footer.jsx:8:9",
+          "count": 15
+        },
+        {
+          "src": "src/components/Footer.jsx:9:9",
+          "count": 15
+        }
+      ],
+      "finding_count": 30,
+      "page_count": 15,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Changed the outer div to a footer element to provide a proper landmark for the page content.",
+      "question": null,
+      "diff": "--- a/src/components/Footer.jsx\n+++ b/src/components/Footer.jsx\n@@ -3,7 +3,7 @@\n // KNOWN ISSUES: low-contrast text, social links with no text.\n export default function Footer() {\n   return (\n-    <div className=\"footer\">\n+    <footer className=\"footer\">\n       <div className=\"container\">\n         <p>© 2026 BrightCart. Prices include VAT where applicable.</p>\n         <p>\n@@ -14,6 +14,6 @@\n           <a href=\"https://example.org/brightcart\" aria-label=\"Visit our Twitter page\"><svg width=\"20\" height=\"20\"><circle cx=\"10\" cy=\"10\" r=\"10\" fill=\"#999\" /></svg></a>\n         </div>\n       </div>\n-    </div>\n+    </footer>\n   )\n }\n",
+      "verification": {
+        "before": 30,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 4568,
+        "images": 0
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<p data-a11y-src=\"src/components/Footer.jsx:8:9\">© 2026 BrightCart. Prices include VAT where applicable.</p>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/components/Footer.jsx:8:9",
+          "state": "initial",
+          "target": [
+            "p[data-a11y-src$=\"Footer.jsx:8:9\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "region",
+          "html": "<p data-a11y-src=\"src/components/Footer.jsx:9:9\"><a href=\"/about\">About</a> · <a href=\"/contact\">Contact</a> · <a href=\"/help\">Help</a></p>",
+          "summary": "Fix any of the following:\n  Some page content is not contained by landmarks",
+          "src": "src/components/Footer.jsx:9:9",
+          "state": "initial",
+          "target": [
+            "p[data-a11y-src$=\"Footer.jsx:9:9\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 7,
+      "title": "Low colour contrast: design token --color-brand (#7fb3ff)",
+      "family": "contrast",
+      "rules": [
+        "color-contrast"
+      ],
+      "file": "src/styles.css",
+      "locations": [
+        {
+          "src": "src/components/ProductCard.jsx:14:9",
+          "count": 9
+        },
+        {
+          "src": "src/pages/Pricing.jsx:18:19",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:18:11",
+          "count": 3
+        },
+        {
+          "src": "src/pages/Contact.jsx:16:9",
+          "count": 1
+        },
+        {
+          "src": "src/pages/Account.jsx:10:9",
+          "count": 1
+        }
+      ],
+      "finding_count": 18,
+      "page_count": 8,
+      "tier": "safe",
+      "strategy": "computed",
+      "status": "verified",
+      "decision": "auto",
+      "explanation": "--color-brand (#7fb3ff) is the colour behind 18 contrast failures on 8 pages. Changing it once to #076cff keeps the hue and raises the lowest contrast from 2.14:1 to 4.57:1 against every background it is used on.",
+      "question": null,
+      "diff": "--- a/src/styles.css\n+++ b/src/styles.css\n@@ -6,7 +6,7 @@\n :root {\n   --color-text: #1d1d1f;\n   --color-muted: #757575;\n-  --color-brand: #7fb3ff;\n+  --color-brand: #076cff;\n   --color-brand-text: #ffffff;\n   --color-surface: #ffffff;\n   --color-border: #e5e5e5;\n",
+      "verification": {
+        "before": 18,
+        "after": 0
+      },
+      "model": null,
+      "samples": [
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<a class=\"btn\" href=\"/products\">Shop the collection</a>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.14 (foreground color: #ffffff, background color: #7fb3ff, font size: 12.0pt (16px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": null,
+          "state": "initial",
+          "target": [
+            ".btn[href$=\"products\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "color-contrast",
+          "html": "<button class=\"btn\" data-a11y-src=\"src/components/ProductCard.jsx:14:9\" style=\"margin-top: 8px;\">Add</button>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.14 (foreground color: #ffffff, background color: #7fb3ff, font size: 10.0pt (13.3333px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": "src/components/ProductCard.jsx:14:9",
+          "state": "initial",
+          "target": [
+            ".card:nth-child(1) > .card-body > .btn"
+          ]
+        },
+        {
+          "page": "/pricing",
+          "rule": "color-contrast",
+          "html": "<button class=\"btn\" data-a11y-src=\"src/pages/Pricing.jsx:18:19\">Join</button>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.14 (foreground color: #ffffff, background color: #7fb3ff, font size: 10.0pt (13.3333px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": "src/pages/Pricing.jsx:18:19",
+          "state": "initial",
+          "target": [
+            "tr:nth-child(1) > td[data-a11y-src$=\"Pricing.jsx:18:15\"] > .btn[data-a11y-src$=\"Pricing.jsx:18:19\"]"
+          ]
+        },
+        {
+          "page": "/products/1",
+          "rule": "color-contrast",
+          "html": "<button class=\"btn\" data-a11y-src=\"src/pages/ProductDetail.jsx:18:11\">Add to cart</button>",
+          "summary": "Fix any of the following:\n  Element has insufficient color contrast of 2.14 (foreground color: #ffffff, background color: #7fb3ff, font size: 10.0pt (13.3333px), font weight: normal). Expected contrast ratio of 4.5:1",
+          "src": "src/pages/ProductDetail.jsx:18:11",
+          "state": "initial",
+          "target": [
+            ".btn"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 8,
+      "title": "Page language not declared",
+      "family": "page-lang",
+      "rules": [
+        "html-has-lang"
+      ],
+      "file": "index.html",
+      "locations": [],
+      "finding_count": 15,
+      "page_count": 15,
+      "tier": "safe",
+      "strategy": "computed",
+      "status": "verified",
+      "decision": "auto",
+      "explanation": "Screen readers pick a pronunciation from the page language. Declares English on the root <html> element, which every page shares. Change the code if the site is in another language.",
+      "question": null,
+      "diff": "--- a/index.html\n+++ b/index.html\n@@ -1,5 +1,5 @@\n <!doctype html>\n-<html>\n+<html lang=\"en\">\n   <head>\n     <meta charset=\"UTF-8\" />\n     <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n",
+      "verification": {
+        "before": 15,
+        "after": 0
+      },
+      "model": null,
+      "samples": [
+        {
+          "page": "/",
+          "rule": "html-has-lang",
+          "html": "<html>",
+          "summary": "Fix any of the following:\n  The <html> element does not have a lang attribute",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "html"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 9,
+      "title": "Images without a text alternative in src/components/Header.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/components/Header.jsx",
+      "locations": [
+        {
+          "src": "src/components/Header.jsx:27:31",
+          "count": 15
+        }
+      ],
+      "finding_count": 15,
+      "page_count": 15,
+      "tier": "human",
+      "strategy": "model",
+      "status": "no_patch",
+      "decision": null,
+      "explanation": "Added an empty alt attribute to the decorative cart icon image. (Patch could not be applied: edit target found 0 times in src/components/Header.jsx: '<img src=\"/img/product-1.svg\" width=\"24\" height=\"16\" />')",
+      "question": null,
+      "diff": null,
+      "verification": {},
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 11503,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/product-1.svg\" width=\"24\" height=\"16\" data-a11y-src=\"src/components/Header.jsx:27:31\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/components/Header.jsx:27:31",
+          "state": "interaction",
+          "target": [
+            "img[width=\"24\"]"
+          ]
+        }
+      ],
+      "image_count": 3
+    },
+    {
+      "id": 10,
+      "title": "Images without a text alternative in src/components/ProductCard.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/components/ProductCard.jsx",
+      "locations": [
+        {
+          "src": "src/components/ProductCard.jsx:9:9",
+          "count": 9
+        }
+      ],
+      "finding_count": 9,
+      "page_count": 2,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The product image is missing descriptive alt text. I have added an alt attribute using the product name to provide context.",
+      "question": null,
+      "diff": "--- a/src/components/ProductCard.jsx\n+++ b/src/components/ProductCard.jsx\n@@ -6,7 +6,7 @@\n   return (\n     <div className=\"card\">\n       <Link to={`/products/${product.id}`}>\n-        <img src={product.image} />\n+        <img src={product.image} alt={product.name} />\n       </Link>\n       <div className=\"card-body\">\n         <div><b>{product.name}</b></div>\n",
+      "verification": {
+        "before": 9,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 17473,
+        "images": 2
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/product-1.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/components/ProductCard.jsx:9:9",
+          "state": "initial",
+          "target": [
+            "img[src$=\"product-1.svg\"]"
+          ]
+        }
+      ],
+      "image_count": 2
+    },
+    {
+      "id": 11,
+      "title": "Buttons or links with no accessible name in src/components/ProductCard.jsx",
+      "family": "control-name",
+      "rules": [
+        "link-name"
+      ],
+      "file": "src/components/ProductCard.jsx",
+      "locations": [],
+      "finding_count": 9,
+      "page_count": 2,
+      "tier": "human",
+      "strategy": "model",
+      "status": "no_patch",
+      "decision": null,
+      "explanation": "The link wrapping the image lacks accessible text. By adding an alt attribute to the image, the link now inherits the product name as its accessible name.",
+      "question": null,
+      "diff": null,
+      "verification": {},
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 17473,
+        "images": 2
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"/products/1\"><img src=\"/img/product-1.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\"></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"products/1\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"/products/2\"><img src=\"/img/product-2.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\"></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"products/2\"]"
+          ]
+        },
+        {
+          "page": "/",
+          "rule": "link-name",
+          "html": "<a href=\"/products/3\"><img src=\"/img/product-3.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\"></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"products/3\"]"
+          ]
+        },
+        {
+          "page": "/products",
+          "rule": "link-name",
+          "html": "<a href=\"/products/4\"><img src=\"/img/product-4.svg\" data-a11y-src=\"src/components/ProductCard.jsx:9:9\"></a>",
+          "summary": "Fix all of the following:\n  Element is in tab order and does not have accessible text\n\nFix any of the following:\n  Element does not have text that is visible to screen readers\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute",
+          "src": null,
+          "state": "initial",
+          "target": [
+            "a[href$=\"products/4\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 12,
+      "title": "Images without a text alternative in src/pages/ProductDetail.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/pages/ProductDetail.jsx",
+      "locations": [
+        {
+          "src": "src/pages/ProductDetail.jsx:13:9",
+          "count": 3
+        },
+        {
+          "src": "src/pages/ProductDetail.jsx:20:11",
+          "count": 3
+        }
+      ],
+      "finding_count": 6,
+      "page_count": 3,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Added alt text to the product image and the size chart image to provide context for screen reader users.",
+      "question": null,
+      "diff": "--- a/src/pages/ProductDetail.jsx\n+++ b/src/pages/ProductDetail.jsx\n@@ -10,14 +10,14 @@\n     <>\n       <p className=\"muted\"><Link to=\"/products\">Shop</Link> / {product.category}</p>\n       <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>\n-        <img src={product.image} width=\"420\" />\n+        <img src={product.image} width=\"420\" alt={product.name} />\n         <div>\n           <h1>{product.name}</h1>\n           <p className=\"muted\">${product.price} · Free returns within 30 days</p>\n           <input type=\"number\" defaultValue=\"1\" style={{ width: 64 }} />{' '}\n           <button className=\"btn\">Add to cart</button>\n           <h2>Size guide</h2>\n-          <img src=\"/img/size-chart.svg\" />\n+          <img src=\"/img/size-chart.svg\" alt=\"Size chart: S 36-38, M 40-42, L 44-46\" />\n         </div>\n       </div>\n     </>\n",
+      "verification": {
+        "before": 6,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 14776,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/products/1",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/product-1.svg\" width=\"420\" data-a11y-src=\"src/pages/ProductDetail.jsx:13:9\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/ProductDetail.jsx:13:9",
+          "state": "initial",
+          "target": [
+            "img[src$=\"product-1.svg\"]"
+          ]
+        },
+        {
+          "page": "/products/1",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/size-chart.svg\" data-a11y-src=\"src/pages/ProductDetail.jsx:20:11\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/ProductDetail.jsx:20:11",
+          "state": "initial",
+          "target": [
+            "img[src$=\"size-chart.svg\"]"
+          ]
+        }
+      ],
+      "image_count": 3
+    },
+    {
+      "id": 13,
+      "title": "Form fields without labels in src/pages/ProductDetail.jsx",
+      "family": "form-label",
+      "rules": [
+        "label"
+      ],
+      "file": "src/pages/ProductDetail.jsx",
+      "locations": [
+        {
+          "src": "src/pages/ProductDetail.jsx:17:11",
+          "count": 3
+        }
+      ],
+      "finding_count": 3,
+      "page_count": 3,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Added a label to the quantity input to ensure it is accessible to screen readers.",
+      "question": null,
+      "diff": "--- a/src/pages/ProductDetail.jsx\n+++ b/src/pages/ProductDetail.jsx\n@@ -14,7 +14,7 @@\n         <div>\n           <h1>{product.name}</h1>\n           <p className=\"muted\">${product.price} · Free returns within 30 days</p>\n-          <input type=\"number\" defaultValue=\"1\" style={{ width: 64 }} />{' '}\n+          <label htmlFor=\"quantity\">Quantity</label> <input id=\"quantity\" type=\"number\" defaultValue=\"1\" style={{ width: 64 }} />{' '}\n           <button className=\"btn\">Add to cart</button>\n           <h2>Size guide</h2>\n           <img src=\"/img/size-chart.svg\" alt=\"Size chart: S 36-38, M 40-42, L 44-46\" />\n",
+      "verification": {
+        "before": 3,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 14776,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/products/1",
+          "rule": "label",
+          "html": "<input type=\"number\" data-a11y-src=\"src/pages/ProductDetail.jsx:17:11\" value=\"1\" style=\"width: 64px;\">",
+          "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were",
+          "src": "src/pages/ProductDetail.jsx:17:11",
+          "state": "initial",
+          "target": [
+            "input"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 14,
+      "title": "Heading levels skip in src/pages/BlogPost.jsx",
+      "family": "headings",
+      "rules": [
+        "heading-order"
+      ],
+      "file": "src/pages/BlogPost.jsx",
+      "locations": [
+        {
+          "src": "src/pages/BlogPost.jsx:14:7",
+          "count": 3
+        }
+      ],
+      "finding_count": 3,
+      "page_count": 3,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The heading level skipped from h1 to h5, which is invalid. Changed h5 to h2 to maintain proper document structure.",
+      "question": null,
+      "diff": "--- a/src/pages/BlogPost.jsx\n+++ b/src/pages/BlogPost.jsx\n@@ -11,7 +11,7 @@\n       <p className=\"muted\">{post.date} · 4 min read</p>\n       <img src=\"/img/team.svg\" />\n       <p>{post.excerpt} We wrote this guide after hearing the same question from customers every week.</p>\n-      <h5>What you will need</h5>\n+      <h2>What you will need</h2>\n       <p>A gentle detergent, a drying rack and a little patience.</p>\n     </article>\n   )\n",
+      "verification": {
+        "before": 3,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 8340,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/blog/caring-for-linen",
+          "rule": "heading-order",
+          "html": "<h5 data-a11y-src=\"src/pages/BlogPost.jsx:14:7\">What you will need</h5>",
+          "summary": "Fix any of the following:\n  Heading order invalid",
+          "src": "src/pages/BlogPost.jsx:14:7",
+          "state": "initial",
+          "target": [
+            "h5"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 15,
+      "title": "Images without a text alternative in src/pages/BlogPost.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/pages/BlogPost.jsx",
+      "locations": [
+        {
+          "src": "src/pages/BlogPost.jsx:12:7",
+          "count": 3
+        }
+      ],
+      "finding_count": 3,
+      "page_count": 3,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The image is decorative and lacks an alt attribute. Added alt=\"\" to hide it from assistive technologies.",
+      "question": null,
+      "diff": "--- a/src/pages/BlogPost.jsx\n+++ b/src/pages/BlogPost.jsx\n@@ -9,7 +9,7 @@\n     <article>\n       <h1>{post.title}</h1>\n       <p className=\"muted\">{post.date} · 4 min read</p>\n-      <img src=\"/img/team.svg\" />\n+      <img src=\"/img/team.svg\" alt=\"\" />\n       <p>{post.excerpt} We wrote this guide after hearing the same question from customers every week.</p>\n       <h2>What you will need</h2>\n       <p>A gentle detergent, a drying rack and a little patience.</p>\n",
+      "verification": {
+        "before": 3,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 8340,
+        "images": 3
+      },
+      "samples": [
+        {
+          "page": "/blog/caring-for-linen",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/team.svg\" data-a11y-src=\"src/pages/BlogPost.jsx:12:7\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/BlogPost.jsx:12:7",
+          "state": "initial",
+          "target": [
+            "img"
+          ]
+        }
+      ],
+      "image_count": 3
+    },
+    {
+      "id": 16,
+      "title": "Heading levels skip in src/pages/Home.jsx",
+      "family": "headings",
+      "rules": [
+        "heading-order"
+      ],
+      "file": "src/pages/Home.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Home.jsx:16:7",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Changed the h4 heading to an h2 to maintain a logical heading hierarchy after the h1.",
+      "question": null,
+      "diff": "--- a/src/pages/Home.jsx\n+++ b/src/pages/Home.jsx\n@@ -13,7 +13,7 @@\n           <Link className=\"btn\" to=\"/products\">Shop the collection</Link>\n         </div>\n       </div>\n-      <h4>Bestsellers</h4>\n+      <h2>Bestsellers</h2>\n       <p className=\"muted\">Our most-loved pieces this season.</p>\n       <div className=\"grid\">\n         {products.slice(0, 3).map((p) => <ProductCard key={p.id} product={p} />)}\n",
+      "verification": {
+        "before": 1,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 6571,
+        "images": 1
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "heading-order",
+          "html": "<h4 data-a11y-src=\"src/pages/Home.jsx:16:7\">Bestsellers</h4>",
+          "summary": "Fix any of the following:\n  Heading order invalid",
+          "src": "src/pages/Home.jsx:16:7",
+          "state": "initial",
+          "target": [
+            "h4"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 17,
+      "title": "Images without a text alternative in src/pages/Home.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/pages/Home.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Home.jsx:10:9",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "Added an empty alt attribute to the hero image because it is purely decorative and the text is provided in the adjacent h1.",
+      "question": null,
+      "diff": "--- a/src/pages/Home.jsx\n+++ b/src/pages/Home.jsx\n@@ -7,7 +7,7 @@\n   return (\n     <>\n       <div className=\"hero\">\n-        <img src=\"/img/hero.svg\" />\n+        <img src=\"/img/hero.svg\" alt=\"\" />\n         <div className=\"hero-text\">\n           <h1>Everyday goods, made well</h1>\n           <Link className=\"btn\" to=\"/products\">Shop the collection</Link>\n",
+      "verification": {
+        "before": 1,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 6571,
+        "images": 1
+      },
+      "samples": [
+        {
+          "page": "/",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/hero.svg\" data-a11y-src=\"src/pages/Home.jsx:10:9\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/Home.jsx:10:9",
+          "state": "initial",
+          "target": [
+            "img[src$=\"hero.svg\"]"
+          ]
+        }
+      ],
+      "image_count": 1
+    },
+    {
+      "id": 18,
+      "title": "Form fields without labels in src/pages/Products.jsx",
+      "family": "form-label",
+      "rules": [
+        "select-name"
+      ],
+      "file": "src/pages/Products.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Products.jsx:10:7",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The select element lacks an accessible name. I added a visually hidden label to provide context for screen reader users.",
+      "question": null,
+      "diff": "--- a/src/pages/Products.jsx\n+++ b/src/pages/Products.jsx\n@@ -7,7 +7,8 @@\n     <>\n       <h1>Shop</h1>\n       <p className=\"muted\">{products.length} products</p>\n-      <select style={{ marginBottom: 16 }}>\n+      <label htmlFor=\"sort-products\" className=\"sr-only\">Sort products</label>\n+      <select id=\"sort-products\" style={{ marginBottom: 16 }}>\n         <option>Featured</option>\n         <option>Price: low to high</option>\n         <option>Price: high to low</option>\n",
+      "verification": {
+        "before": 1,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 4690,
+        "images": 0
+      },
+      "samples": [
+        {
+          "page": "/products",
+          "rule": "select-name",
+          "html": "<select data-a11y-src=\"src/pages/Products.jsx:10:7\" style=\"margin-bottom: 16px;\">",
+          "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or rol",
+          "src": "src/pages/Products.jsx:10:7",
+          "state": "initial",
+          "target": [
+            "select"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 19,
+      "title": "Images without a text alternative in src/pages/About.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/pages/About.jsx",
+      "locations": [
+        {
+          "src": "src/pages/About.jsx:6:7",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The image is purely decorative and does not convey information about the team, so it should have an empty alt attribute.",
+      "question": null,
+      "diff": "--- a/src/pages/About.jsx\n+++ b/src/pages/About.jsx\n@@ -3,7 +3,7 @@\n   return (\n     <>\n       <h1>About BrightCart</h1>\n-      <img src=\"/img/team.svg\" />\n+      <img src=\"/img/team.svg\" alt=\"\" />\n       <p>We are a small team making durable everyday goods since 2019.</p>\n       <p className=\"muted\">Based in Lisbon and Pune.</p>\n     </>\n",
+      "verification": {
+        "before": 1,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 5722,
+        "images": 1
+      },
+      "samples": [
+        {
+          "page": "/about",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/team.svg\" data-a11y-src=\"src/pages/About.jsx:6:7\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/About.jsx:6:7",
+          "state": "initial",
+          "target": [
+            "img"
+          ]
+        }
+      ],
+      "image_count": 1
+    },
+    {
+      "id": 20,
+      "title": "Form fields without labels in src/pages/Contact.jsx",
+      "family": "form-label",
+      "rules": [
+        "select-name"
+      ],
+      "file": "src/pages/Contact.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Contact.jsx:10:9",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "approve",
+      "strategy": "model",
+      "status": "verified",
+      "decision": null,
+      "explanation": "The select element lacks an accessible name. Added a label element associated with the select via the htmlFor attribute.",
+      "question": null,
+      "diff": "--- a/src/pages/Contact.jsx\n+++ b/src/pages/Contact.jsx\n@@ -7,7 +7,8 @@\n       <form className=\"form\" onSubmit={(e) => e.preventDefault()}>\n         <input type=\"text\" placeholder=\"Your name\" />\n         <input type=\"email\" placeholder=\"Email\" />\n-        <select>\n+        <label htmlFor=\"subject\">Subject</label>\n+        <select id=\"subject\">\n           <option>Order question</option>\n           <option>Returns</option>\n           <option>Something else</option>\n",
+      "verification": {
+        "before": 1,
+        "after": 0
+      },
+      "model": {
+        "provider": "gemini",
+        "model": "gemini-3.1-flash-lite",
+        "cached": false,
+        "latency_ms": 3857,
+        "images": 0
+      },
+      "samples": [
+        {
+          "page": "/contact",
+          "rule": "select-name",
+          "html": "<select data-a11y-src=\"src/pages/Contact.jsx:10:9\"><option data-a11y-src=\"src/pages/Contact.jsx:11:11\">Order question</option><option data-a11y-src=\"src/pages/Contact.jsx:12:11\">Returns</option><option data-a11y-src=\"src/pages/Contact.jsx:13:11\">Something else</option></select>",
+          "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or rol",
+          "src": "src/pages/Contact.jsx:10:9",
+          "state": "initial",
+          "target": [
+            "select"
+          ]
+        }
+      ],
+      "image_count": 0
+    },
+    {
+      "id": 21,
+      "title": "Images without a text alternative in src/pages/Help.jsx",
+      "family": "image-alt",
+      "rules": [
+        "image-alt"
+      ],
+      "file": "src/pages/Help.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Help.jsx:24:25",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "human",
+      "strategy": "model",
+      "status": "no_patch",
+      "decision": null,
+      "explanation": "The model returned no fix.",
+      "question": null,
+      "diff": null,
+      "verification": {},
+      "model": null,
+      "samples": [
+        {
+          "page": "/help",
+          "rule": "image-alt",
+          "html": "<img src=\"/img/size-chart.svg\" data-a11y-src=\"src/pages/Help.jsx:24:25\">",
+          "summary": "Fix any of the following:\n  Element does not have an alt attribute\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element's default semantics were not overridden with role=\"none\" or role=\"presentation\"",
+          "src": "src/pages/Help.jsx:24:25",
+          "state": "interaction",
+          "target": [
+            "img[src$=\"size-chart.svg\"]"
+          ]
+        }
+      ],
+      "image_count": 1
+    },
+    {
+      "id": 22,
+      "title": "Form fields without labels in src/pages/Account.jsx",
+      "family": "form-label",
+      "rules": [
+        "label"
+      ],
+      "file": "src/pages/Account.jsx",
+      "locations": [
+        {
+          "src": "src/pages/Account.jsx:9:14",
+          "count": 1
+        }
+      ],
+      "finding_count": 1,
+      "page_count": 1,
+      "tier": "human",
+      "strategy": "model",
+      "status": "no_patch",
+      "decision": null,
+      "explanation": "The model returned no fix.",
+      "question": null,
+      "diff": null,
+      "verification": {},
+      "model": null,
+      "samples": [
+        {
+          "page": "/account",
+          "rule": "label",
+          "html": "<input type=\"checkbox\" data-a11y-src=\"src/pages/Account.jsx:9:14\">",
+          "summary": "Fix any of the following:\n  Element does not have an implicit (wrapped) <label>\n  Element does not have an explicit <label>\n  aria-label attribute does not exist or is empty\n  aria-labelledby attribute does not exist, references elements that do not exist or references elements that are empty\n  Element has no title attribute\n  Element has no placeholder attribute\n  Element's default semantics were",
+          "src": "src/pages/Account.jsx:9:14",
+          "state": "initial",
+          "target": [
+            "input[type=\"checkbox\"]"
+          ]
+        }
+      ],
+      "image_count": 0
+    }
+  ]
+}
