@@ -21,7 +21,7 @@ before anything is proposed as a pull request.
 | Patch download (`git apply`) | Working |
 | Pull request on the source repo, one commit per accepted root cause | Working |
 | Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
-| Hosted deployment | Not decided yet |
+| Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | Working; host being chosen |
 
 ## Architecture (current)
 
@@ -129,6 +129,13 @@ docker compose up -d --scale worker=8
 
 Building behind a TLS-inspecting proxy? Pass its CA certificate as a build secret:
 `docker build --secret id=extra_ca,src=/path/to/ca.crt ...`.
+
+To put it on the internet (HTTPS through Caddy, public-demo limits, everything restarts
+on its own), see [deploy/README.md](deploy/README.md):
+
+```bash
+SITE_ADDRESS=demo.example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --scale worker=3
+```
 
 ## The sample site
 

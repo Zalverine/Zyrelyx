@@ -1,0 +1,16 @@
+# Caddy gets and renews a Let's Encrypt certificate for SITE_ADDRESS by itself;
+# ports 80 and 443 must be open to the internet.
+{$SITE_ADDRESS} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy frontend:8080
+}
+
+# Optional: show the broken sample shop itself on a second host name (SAMPLE_SITE_ADDRESS).
+{$SAMPLE_SITE_ADDRESS} {
+	reverse_proxy sample-site:4173
+}

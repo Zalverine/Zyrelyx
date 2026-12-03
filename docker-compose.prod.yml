@@ -1,0 +1,57 @@
+# Public deployment on one server: HTTPS through Caddy, nothing else reachable from outside,
+# demo limits on, every service restarts on failure and after a reboot.
+#
+#   SITE_ADDRESS=demo.example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#     up -d --build --scale worker=3
+#
+# See deploy/README.md. Needs Docker Compose 2.24 or newer (for !reset).
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    <<: *restart
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS to the public host name}
+      SAMPLE_SITE_ADDRESS: ${SAMPLE_SITE_ADDRESS:-shop.localhost}  # unused unless set
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [frontend, sample-site]
+
+  postgres:
+    <<: *restart
+  redis:
+    <<: *restart
+
+  api:
+    <<: *restart
+    ports: !reset []
+    environment:
+      PUBLIC_DEMO: "1"
+      DEMO_REPOS: ${DEMO_REPOS:-}
+      MAX_PAGES_LIMIT: ${MAX_PAGES_LIMIT:-100}
+      MAX_ACTIVE_SCANS: ${MAX_ACTIVE_SCANS:-4}
+
+  worker:
+    <<: *restart
+
+  remediator:
+    <<: *restart
+
+  frontend:
+    <<: *restart
+    ports: !reset []
+
+  sample-site:
+    <<: *restart
+    ports: !reset []
+
+volumes:
+  caddy-data:
+  caddy-config:

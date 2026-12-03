@@ -13,7 +13,11 @@ async function request(path, options = {}) {
   return res.json()
 }
 
+let healthOnce = null
+
 export const api = {
+  // Read once: whether this is the public demo (fixes limited to the sample site).
+  health: () => (healthOnce ||= request('/api/health').catch(() => ({ ok: false }))),
   listScans: () => request('/api/scans'),
   getScan: (id) => request(`/api/scans/${id}`),
   getFindings: (id) => request(`/api/scans/${id}/findings`),
