@@ -128,7 +128,8 @@ function RunView({ id }) {
       </div>
 
       {run.stage === 'done' && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <PullRequestButton run={run} onDone={refresh} />
           <a className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700" href={api.patchUrl(id)}>
             Download patch (applied + approved)
           </a>
@@ -162,6 +163,37 @@ function RunView({ id }) {
         )}
       </div>
     </div>
+  )
+}
+
+function PullRequestButton({ run, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const pr = run.stats?.pull_request
+  const source = run.stats?.source
+  if (pr) {
+    return (
+      <a href={pr.url} target="_blank" rel="noreferrer"
+        className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+        View pull request #{pr.number} ({pr.commits.length} commits)
+      </a>
+    )
+  }
+  const github = source?.host === 'github.com'
+  async function open() {
+    setBusy(true)
+    setError(null)
+    try { await api.openPullRequest(run.id); await onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <button onClick={open} disabled={busy || !github}
+        title={github ? 'One commit per accepted root cause' : 'Run against a GitHub repository to open a pull request'}
+        className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+        {busy ? 'Opening…' : 'Open pull request'}
+      </button>
+      {error && <span role="alert" className="text-sm text-red-700">{error}</span>}
+    </>
   )
 }
 

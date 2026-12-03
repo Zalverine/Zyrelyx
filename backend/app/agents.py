@@ -482,6 +482,30 @@ def attribute(new: list[F], active: list[RootCause]) -> Counter:
     return suspects
 
 
+PER_TEMPLATE = 3
+MAX_VERIFY_PAGES = 60
+_DYNAMIC = re.compile(r"^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36})$", re.I)
+
+
+def template_of(path: str) -> str:
+    """/products/42 -> /products/:id ; keeps static segments."""
+    base = path.split("?")[0]
+    return "/".join(":id" if _DYNAMIC.match(seg) else seg for seg in base.split("/"))
+
+
+def sample_paths(paths: list[str]) -> list[str]:
+    """Pages built from one template share their source, so a few of each are enough to
+    find and verify every root cause. Keeps the crawl order (shallow pages first)."""
+    seen: Counter = Counter()
+    out = []
+    for p in paths:
+        t = template_of(p)
+        if seen[t] < PER_TEMPLATE:
+            seen[t] += 1
+            out.append(p)
+    return out[:MAX_VERIFY_PAGES]
+
+
 def run_remediation(run_id: str) -> None:
     run = Run(run_id)
     with session_scope() as s:
@@ -497,6 +521,12 @@ def run_remediation(run_id: str) -> None:
     # --- prepare
     run.event("preparing", f"Fetching source ({'bundled sample site' if workspace.is_sample(repo_url) else repo_url})")
     ws = workspace.prepare(run_id, repo_url)
+    run.stats(source=ws.source)
+    all_paths = paths
+    paths = sample_paths(all_paths)
+    if len(paths) < len(all_paths):
+        run.event("preparing", f"Verifying {len(paths)} representative pages of {len(all_paths)} "
+                               f"(at most {PER_TEMPLATE} per page template)")
     t0 = time.monotonic()
     workspace.install(ws)
     run.event("preparing", f"Installed dependencies in {time.monotonic() - t0:.0f}s")

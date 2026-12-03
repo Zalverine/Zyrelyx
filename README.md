@@ -19,7 +19,9 @@ before anything is proposed as a pull request.
 | Plan and execute: computed fixes plus model patches, in three tiers | Working |
 | Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
 | Patch download (`git apply`) | Working |
-| Pull request with one commit per root cause, measured scaling benchmark | Next |
+| Pull request on the source repo, one commit per accepted root cause | Working |
+| Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
+| Hosted deployment | Not decided yet |
 
 ## Architecture (current)
 
@@ -79,6 +81,20 @@ happens only in the remediation worker, as a non-root user with CPU and memory l
 with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
 model and GitHub keys are not visible to it.
 
+## From patch to pull request
+
+Give the run a GitHub repository, optionally a folder inside it:
+`https://github.com/you/site` or `https://github.com/you/monorepo/tree/main/apps/web`.
+The run records the exact commit it analysed. **Open pull request** then creates a branch
+`a11ypilot/fix-<run>` on top of that commit with **one commit per accepted root cause**
+(safe patches plus the ones you approved), each message stating the cause, the fix and
+the verified before/after count, and opens a pull request listing what was fixed and
+what still needs a person. It uses the Git Data API, so nothing is cloned or pushed from
+the server. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
+
+Large sites: pages built from the same template share their source, so verification
+re-scans at most 3 pages per template (`/products/:id`) and 60 pages overall.
+
 ## Run it
 
 Requires Docker.
@@ -111,6 +127,17 @@ images without alt text, icon-only buttons and links, placeholder-only form fiel
 missing `lang` attribute, no `main` landmark, skipped heading levels, and an FAQ whose
 hidden answer contains an unlabelled image that only appears after interaction.
 Every issue is marked with a `KNOWN ISSUE` comment. Do not copy its patterns.
+
+## Benchmark
+
+```bash
+CATALOG_SIZE=200 docker compose up -d --build     # sample shop with 200 product pages
+python3 scripts/bench.py --workers 1,4,8 --runs 3 --kill
+```
+
+The script scales the browser workers, runs a discarded warm-up, crawls the site 3 times
+per setting, samples `docker stats`, and with `--kill` kills a worker mid-crawl to
+measure recovery. Results: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
 ## Tests
 

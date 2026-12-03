@@ -160,6 +160,8 @@ def get_scan(scan_id: str) -> dict:
                     "attempts": p.attempts,
                     "worker": p.worker,
                     "duration_ms": p.duration_ms,
+                    "started_at": _iso(p.started_at),
+                    "finished_at": _iso(p.finished_at),
                     "violations": p.violation_count,
                     "interactions": p.interactions or [],
                     "error": p.error,
@@ -352,11 +354,12 @@ def download_patch(run_id: str, include: str = "accepted") -> PlainTextResponse:
         chosen = accepted(run) if include == "accepted" else [
             rc for rc in run.root_causes if rc.status in ("verified", "partial")
         ]
-        root = workspace.WORK_ROOT / run_id / "src"
-        if not root.exists():
-            raise HTTPException(410, "the run's workspace has been cleaned up; start a new run")
+        try:
+            ws = workspace.open_existing(run_id, (run.stats or {}).get("source") or {})
+        except workspace.WorkspaceError as exc:
+            raise HTTPException(410, str(exc)) from exc
         files = {e["file"] for rc in chosen for e in rc.edits}
-        sources = {f: (root / f).read_text() for f in files}
+        sources = {f: ws.read(f) for f in files}
         patched = overlay(chosen, sources)
         body = "".join(unified(f, sources[f], patched[f]) for f in sorted(patched))
         header = "".join(f"# {rc.id}: {rc.title}\n" for rc in chosen)
@@ -364,3 +367,30 @@ def download_patch(run_id: str, include: str = "accepted") -> PlainTextResponse:
         header + body,
         headers={"Content-Disposition": f'attachment; filename="a11ypilot-{run_id}.patch"'},
     )
+
+
+@app.post("/api/remediations/{run_id}/pull-request")
+def create_pull_request(run_id: str) -> dict:
+    """Commit each accepted patch as its own commit on a new branch and open a pull request."""
+    import os
+
+    from . import github, workspace
+
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id)
+        if run is None:
+            raise HTTPException(404, "run not found")
+        if run.stage != "done":
+            raise HTTPException(409, "wait for the run to finish")
+        existing = (run.stats or {}).get("pull_request")
+        if existing:
+            return existing
+        included = accepted(run)
+        left_out = [rc for rc in run.root_causes if rc not in included and rc.decision != "rejected"]
+        try:
+            ws = workspace.open_existing(run_id, (run.stats or {}).get("source") or {})
+            result = github.open_pull_request(run, included, left_out, ws, os.getenv("GITHUB_TOKEN", ""))
+        except (github.GitHubError, workspace.WorkspaceError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        run.stats = {**(run.stats or {}), "pull_request": result}
+        return result

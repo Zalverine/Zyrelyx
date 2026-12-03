@@ -24,5 +24,6 @@ export const api = {
   startRemediation: (scanId, body) => request(`/api/scans/${scanId}/remediations`, { method: 'POST', body: JSON.stringify(body) }),
   getRemediation: (id) => request(`/api/remediations/${id}`),
   decide: (rcId, decision) => request(`/api/root-causes/${rcId}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
+  openPullRequest: (id) => request(`/api/remediations/${id}/pull-request`, { method: 'POST' }),
   patchUrl: (id, include = 'accepted') => `${BASE}/api/remediations/${id}/patch?include=${include}`,
 }
