@@ -555,9 +555,25 @@ front for TLS. The services are:
 Secrets go in a `.env` file on the VM. A public demo instance limits `max_pages`, the
 scan rate per IP, and fixing to allow-listed repositories.
 
-The choice of host is still open (see the project thread). Chromium workers need about
-1 GB of RAM each. That rules out free tiers that cap a service at 0.5 GB and sleep it
-when idle.
+**Open decision: hosting.** The host has not been chosen yet. Any host must meet these
+requirements:
+
+- About 1 vCPU and 1 GB of RAM for each browser worker, so 8 workers need roughly 8 vCPU
+  and 8 GB.
+- Services that stay running. A free tier that caps a service at 0.5 GB of RAM or puts
+  it to sleep when idle cannot run Chromium workers.
+- Docker Compose, or an equivalent way to run several services that share Redis and
+  Postgres.
+
+The options under consideration are:
+
+- **A single VM.** Examples are a free-tier cloud VM, or one paid for with student
+  credits. This needs no changes, because the same `docker-compose.yml` is used.
+- **A managed platform such as Railway.** Each service is deployed separately, and
+  billing is by usage.
+
+The benchmark host in section 9.3 is recorded separately and can differ from the demo
+host.
 
 ---
 
