@@ -202,9 +202,9 @@ def main():
 
 def save(results: dict, out: str) -> None:
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, "results.json"), "w") as f:
+    with open(os.path.join(out, "results.json"), "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
-    with open(os.path.join(out, "RESULTS.md"), "w") as f:
+    with open(os.path.join(out, "RESULTS.md"), "w", encoding="utf-8") as f:
         f.write(report(results))
 
 

@@ -171,6 +171,30 @@ middle of a page. Another worker picked that page up 37.5 s later (late acknowle
 
 Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
+## Real model runs
+
+Two fix runs on the sample shop with a free Gemini key, on 15 representative pages of 212
+(at most 3 per page template). Full output, including every patch: [bench/model-runs](bench/model-runs).
+
+| Run | Code | Violations before → after (re-scan) | Patches verified / rejected | Model calls | Time |
+|---|---|---|---|---|---|
+| 1 | `d861be6` | 553 → 2 | 18 / 0 | 10 | 521 s |
+| 2 | `c634e12` | 553 → 0 | 21 / 0 | 12 | 422 s |
+
+Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out
+every time (90 s per timeout), so two files got no fix. Two root causes changed the same
+image, so one patch could not be applied. A footer patch named two example.com links
+"Facebook" and "Twitter", and a label used an `sr-only` class the site does not define.
+In run 2, busy models were moved aside after one failure (9 attempts failed with 503 or a
+timeout and fell through to the next model), the image root cause was folded into the
+link-name patch that already fixed it, the footer patch became a question for a person
+("What are the specific social media platforms for these links?"), and the label is visible.
+
+Every count above comes from rebuilding the patched code and scanning it again. Automated
+checks still cannot prove alt text is right: the size-chart alt text was read from the
+image and matches it, but run 2 calls the same team illustration decorative on one page
+and describes it on another. That is why patches that change words wait for a person.
+
 ## Tests
 
 ```bash
