@@ -59,7 +59,7 @@ git clone https://github.com/Zalverine/Zyrelyx.git && cd Zyrelyx
 cp .env.example .env && nano .env            # set GEMINI_API_KEY
 export SITE_ADDRESS=:80 CATALOG_SIZE=200
 docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.tunnel.yml \
-  up -d --build --scale worker=2             # worker=1 on a 4 GB laptop, 3 on 16 GB
+  up -d --build --scale worker=4             # 4 on 4 cores and 16 GB; 2 on 8 GB; 1 on 4 GB
 curl -s http://127.0.0.1:8088/api/health     # {"ok":true,"public_demo":true,...}
 ```
 
@@ -104,5 +104,5 @@ requests a month would not last through judging. Sources: the
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.tunnel.yml"
 $COMPOSE ps                      # every service should be "Up"
 $COMPOSE logs -f remediator      # the fix agents
-git pull && SITE_ADDRESS=:80 $COMPOSE up -d --build --scale worker=2   # update
+git pull && SITE_ADDRESS=:80 $COMPOSE up -d --build --scale worker=4   # update
 ```
