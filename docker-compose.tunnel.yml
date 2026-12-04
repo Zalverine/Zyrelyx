@@ -1,0 +1,13 @@
+# For a machine behind a tunnel that serves HTTPS itself (Tailscale Funnel): Caddy serves
+# plain HTTP on this machine only (127.0.0.1:8088), and the tunnel publishes it.
+# The demo limits and restart policies come from docker-compose.prod.yml.
+#
+#   SITE_ADDRESS=:80 docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#     -f docker-compose.tunnel.yml up -d --build --scale worker=2
+#   sudo tailscale funnel --bg 8088
+#
+# See deploy/LAPTOP.md.
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:8088:80"

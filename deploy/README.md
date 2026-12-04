@@ -10,6 +10,9 @@ override turns on the public-demo limits:
 - scans are capped at 100 pages and 4 running at once;
 - pull requests are off.
 
+To run it on a spare laptop at home instead, with a fixed public address through
+Tailscale Funnel, see [LAPTOP.md](LAPTOP.md).
+
 ## Size
 
 2 vCPUs and 8 GB of memory run 3 browser workers and the fix agent. On Azure that is

@@ -131,7 +131,8 @@ Building behind a TLS-inspecting proxy? Pass its CA certificate as a build secre
 `docker build --secret id=extra_ca,src=/path/to/ca.crt ...`.
 
 To put it on the internet (HTTPS through Caddy, public-demo limits, everything restarts
-on its own), see [deploy/README.md](deploy/README.md):
+on its own), see [deploy/README.md](deploy/README.md), or [deploy/LAPTOP.md](deploy/LAPTOP.md)
+for a spare laptop behind Tailscale Funnel:
 
 ```bash
 SITE_ADDRESS=demo.example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --scale worker=3
