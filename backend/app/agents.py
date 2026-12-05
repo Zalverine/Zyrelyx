@@ -21,6 +21,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import os
 import re
 import time
 from collections import Counter, defaultdict
@@ -376,19 +377,64 @@ Rules:
 - Make the smallest change that fixes the root cause at its source. Change the component once, not each use.
 - Prefer native semantics over ARIA: a <label> for a field, <main>/<header>/<footer>/<nav> for regions,
   a real <button>. Use aria-label only for icon-only controls with no visible text.
-- Never invent facts. Alt text and labels must come from what the image shows, from data already in the
-  code (for example a product name prop) or from the control's evident purpose.
+- Never invent facts. Alt text and names must come from what the image shows, from data already in the
+  code (for example a product name prop) or from what the code shows a control does. Do not name a
+  brand, person or destination the code does not show: a link to example.com is not "Facebook".
+  If the code does not show what a link or button is for, set needs_human to true and ask one short question.
 - An image that only decorates gets alt="". An image that carries information (a chart, a size table,
   text) needs that information in the alt or nearby text. If you cannot tell an image's purpose, set
   needs_human to true and ask one short question.
-- Do not change styling, copy or behaviour beyond the fix. Keep the file's code style.
+- Only use CSS classes the project already defines (see "Project styles"). Do not change styling,
+  copy or behaviour beyond the fix. Keep the file's code style.
+- Each change belongs to one root cause. If the edits for one root cause also fix another, give the
+  other no edits and set its "fixed_by" to the id of the root cause whose edits fix it.
 - Each edit's "find" must be copied exactly from the file, long enough to occur exactly once, without
-  the line numbers. "replace" is the full replacement text for that span.
+  the line numbers. "replace" is the full replacement text for that span. Edits must not overlap.
 
 Return JSON only:
 {"fixes": [{"root_cause_id": <int>, "explanation": "<one or two sentences: cause and fix>",
   "confidence": <0..1>, "needs_human": <bool>, "question": "<only if needs_human>",
+  "fixed_by": <root_cause_id or null>,
   "edits": [{"find": "<exact text>", "replace": "<new text>"}]}]}"""
+
+HIDDEN_CLASSES = ("sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text", "a11y-hidden")
+
+
+def defined_classes(sources: dict[str, str]) -> set[str] | None:
+    """Class names the project's own stylesheets define; None when that can't be known
+    (Tailwind generates its classes, and a stylesheet loaded from elsewhere is not in the repo)."""
+    css = {f: t for f, t in sources.items() if f.endswith((".css", ".scss"))}
+    if any("@tailwind" in t or "tailwindcss" in t for t in css.values()) or \
+            any(re.search(r"(^|/)tailwind\.config\.", f) for f in sources):
+        return None
+    if re.search(r"<link[^>]+href=[\"']https?://[^>]*stylesheet|<link[^>]+stylesheet[^>]*href=[\"']https?://",
+                 sources.get("index.html", "")):
+        return None
+    return {m for t in css.values() for m in re.findall(r"\.(-?[_a-zA-Z][\w-]*)", t)}
+
+
+def _class_tokens(text: str) -> set[str]:
+    return {c for m in re.findall(r"class(?:Name)?\s*=\s*[\"']([^\"']*)[\"']", text) for c in m.split()}
+
+
+def undefined_classes(edits: list[dict], sources: dict[str, str]) -> list[str]:
+    """Classes a patch adds that no stylesheet in the project defines."""
+    known = defined_classes(sources)
+    if known is None:
+        return []
+    added = set().union(*[_class_tokens(e["replace"]) - _class_tokens(e["find"]) for e in edits]) if edits else set()
+    return sorted(added - known)
+
+
+def style_notes(sources: dict[str, str]) -> str:
+    known = defined_classes(sources)
+    if known is None:
+        return "Project styles: classes come from a framework or an external stylesheet; use only classes already used in this file."
+    hidden = [c for c in HIDDEN_CLASSES if c in known]
+    if hidden:
+        return f'Project styles: for text only screen readers should get, use the existing class "{hidden[0]}".'
+    return ("Project styles: the project defines no visually hidden class (no sr-only or similar), so do not use one. "
+            "Use a visible <label>, or aria-label on an icon-only control.")
 
 
 def _numbered(text: str) -> str:
@@ -413,6 +459,7 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
         for img in _evidence(c)["images"]:
             images.append(img["png"])
             lines.append(f"  attached image #{len(images)} is the element at {img['src']}")
+    lines.append("\n" + style_notes(sources))
     if any(c.family == "landmarks" for _, c in items):
         lines.append("\nFor landmark root causes, the location is the outermost wrapper element whose content "
                      "is not inside any landmark. Make that wrapper the right landmark element.")
@@ -430,13 +477,120 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
 # ---------------------------------------------------------------- verification agent
 
 
-def overlay(rcs: list[RootCause], sources: dict[str, str]) -> dict[str, str]:
-    """Apply the edits of the given root causes, in order, to the pristine sources."""
+def overlay(rcs: list[RootCause], sources: dict[str, str]) -> tuple[dict[str, str], list[int]]:
+    """Apply the edits of the given root causes, in order, to the pristine sources.
+
+    A patch that no longer applies (it was written on top of a patch that is now left out)
+    is skipped; its id is returned so the caller can say so.
+    """
     files: dict[str, str] = {}
+    skipped: list[int] = []
     for rc in rcs:
-        for e in rc.edits:
-            files[e["file"]] = apply_edits(files.get(e["file"], sources[e["file"]]), [e])
-    return files
+        after: dict[str, str] = {}
+        try:
+            for e in rc.edits:
+                f = e["file"]
+                after[f] = apply_edits(after.get(f, files.get(f, sources[f])), [e])
+        except (ValueError, KeyError):
+            skipped.append(rc.id)
+            continue
+        files.update(after)
+    return files, skipped
+
+
+def apply_root_cause(edits: list[dict], working: dict[str, str], applied: dict[str, list],
+                     sources: dict[str, str]) -> tuple[dict[str, str], list[dict], list[int], list[int]]:
+    """Apply one root cause's edits on top of the patches accepted before it.
+
+    One model answer can change the same element under two root causes (an icon link's name
+    and its image's alt). An edit whose target an earlier patch already changed is then:
+    rebased onto that patch when its target can still be found, or counted as covered by it.
+    Returns (changed files, the edits it makes itself, root causes whose patches cover the
+    rest, root causes its own edits build on).
+    """
+    after: dict[str, str] = {}
+    own: list[dict] = []
+    covered: list[int] = []
+    builds_on: list[int] = []
+    for e in edits:
+        f = e["file"]
+        current = after.get(f, working.get(f, sources[f]))
+        n = current.count(e["find"])
+        if n == 1:
+            after[f] = current.replace(e["find"], e["replace"], 1)
+            own.append(e)
+            continue
+        earlier = applied.get(f, [])
+        if n == 0:
+            owner = _already_made(e, earlier, current)
+            if owner is not None:
+                covered.append(owner)
+                continue
+            rebased, bases = _rebase(e, earlier)
+            if bases and current.count(rebased["find"]) == 1:
+                after[f] = current.replace(rebased["find"], rebased["replace"], 1)
+                own.append(rebased)
+                builds_on += bases
+                continue
+            owner = _overlapping(e, earlier, sources[f])
+            if owner is not None:
+                covered.append(owner)
+                continue
+        raise ValueError(f"edit target found {n} times in {f}: {e['find'][:60]!r}")
+    return after, own, list(dict.fromkeys(covered)), list(dict.fromkeys(builds_on))
+
+
+def _already_made(e: dict, earlier: list[tuple[int, dict]], current: str) -> int | None:
+    """The earlier root cause whose patch already makes exactly this change."""
+    if e["replace"].strip() and e["replace"] in current:
+        for rc_id, pe in reversed(earlier):
+            if e["replace"] in pe["replace"]:
+                return rc_id
+    return None
+
+
+def _rebase(e: dict, earlier: list[tuple[int, dict]]) -> tuple[dict, list[int]]:
+    """Rewrite an edit whose target contains code an earlier patch changed, so it applies after it.
+    The earlier change is kept unless this edit already rewrites that code itself."""
+    find, replace, bases = e["find"], e["replace"], []
+    for rc_id, pe in earlier:
+        if pe["find"] and pe["find"] in find:
+            find = find.replace(pe["find"], pe["replace"], 1)
+            if pe["find"] in replace:
+                replace = replace.replace(pe["find"], pe["replace"], 1)
+            bases.append(rc_id)
+    return {**e, "find": find, "replace": replace}, bases
+
+
+def _overlapping(e: dict, earlier: list[tuple[int, dict]], pristine: str) -> int | None:
+    """The earlier root cause whose patch rewrote code this edit targets."""
+    if pristine.count(e["find"]) != 1:
+        return None
+    start = pristine.find(e["find"])
+    end = start + len(e["find"])
+    for rc_id, pe in earlier:
+        s0 = pristine.find(pe["find"])
+        if s0 >= 0 and s0 < end and start < s0 + len(pe["find"]):
+            return rc_id
+    return None
+
+
+TIER_ORDER = {"safe": 0, "approve": 1, "human": 2}
+
+
+def merge_into(into: RootCause, rc: RootCause, rc_findings: dict[int, list], why: str) -> None:
+    """Fold a root cause into the one whose patch fixes it: its failures are verified there."""
+    rc_findings[into.id] = rc_findings[into.id] + rc_findings[rc.id]
+    into.finding_count += rc.finding_count
+    into.page_count = len({f.page for f in rc_findings[into.id]})
+    into.rules = sorted(set(into.rules) | set(rc.rules))
+    if into.tier == "safe" and rc.tier != "safe":
+        into.tier, into.decision = "approve", None
+    rc.status = "merged"
+    rc.edits, rc.diff = [], None
+    rc.verification = {"merged_into": into.id}
+    note = f"Fixed by the patch for \u201c{into.title}\u201d, which {why}; these failures are checked as part of that patch."
+    rc.explanation = f"{rc.explanation} {note}" if rc.explanation else note
 
 
 def compare(baseline: list[F], after: list[F], rc_findings: dict[int, list[F]]) -> tuple[dict, list[F]]:
@@ -482,6 +636,41 @@ def attribute(new: list[F], active: list[RootCause]) -> Counter:
     return suspects
 
 
+PER_TEMPLATE = 3
+MAX_VERIFY_PAGES = 60
+_DYNAMIC = re.compile(r"^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36})$", re.I)
+
+
+def template_of(path: str) -> str:
+    """/products/42 -> /products/:id ; keeps static segments."""
+    base = path.split("?")[0]
+    return "/".join(":id" if _DYNAMIC.match(seg) else seg for seg in base.split("/"))
+
+
+def sample_paths(paths: list[str]) -> list[str]:
+    """Pages built from one template share their source, so a few of each are enough to
+    find and verify every root cause. Keeps the crawl order (shallow pages first)."""
+    seen: Counter = Counter()
+    out = []
+    for p in paths:
+        t = template_of(p)
+        if seen[t] < PER_TEMPLATE:
+            seen[t] += 1
+            out.append(p)
+    return out[:MAX_VERIFY_PAGES]
+
+
+def _as_int(v) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# Model calls stop after this many seconds so one run always finishes inside the task's time limit.
+MODEL_STAGE_BUDGET_S = float(os.getenv("MODEL_STAGE_BUDGET_S", "900"))
+
+
 def run_remediation(run_id: str) -> None:
     run = Run(run_id)
     with session_scope() as s:
@@ -497,6 +686,12 @@ def run_remediation(run_id: str) -> None:
     # --- prepare
     run.event("preparing", f"Fetching source ({'bundled sample site' if workspace.is_sample(repo_url) else repo_url})")
     ws = workspace.prepare(run_id, repo_url)
+    run.stats(source=ws.source)
+    all_paths = paths
+    paths = sample_paths(all_paths)
+    if len(paths) < len(all_paths):
+        run.event("preparing", f"Verifying {len(paths)} representative pages of {len(all_paths)} "
+                               f"(at most {PER_TEMPLATE} per page template)")
     t0 = time.monotonic()
     workspace.install(ws)
     run.event("preparing", f"Installed dependencies in {time.monotonic() - t0:.0f}s")
@@ -552,23 +747,41 @@ def run_remediation(run_id: str) -> None:
         else:
             fixes[rc_id] = {"tier": "human", "strategy": "none",
                             "explanation": "These elements could not be traced to a source file."}
-    calls = cached = 0
+    calls = cached = failed_in_row = 0
+    model_deadline = time.monotonic() + MODEL_STAGE_BUDGET_S
     for file, items in per_file.items():
+        skip = None
         if not llm.available():
+            skip = "No model is configured (set GEMINI_API_KEY), so no patch was written for this root cause."
+        elif failed_in_row >= 3:
+            skip = ("The model service failed for three files in a row, so this file was skipped. Run the fix "
+                    "again later: answers already received are cached, so only the skipped files are asked again.")
+        elif time.monotonic() > model_deadline:
+            skip = ("The time allowed for model calls in one run was used up, so this file was skipped. Run the fix "
+                    "again later: answers already received are cached, so only the skipped files are asked again.")
+        if skip:
             for rc_id, _ in items:
-                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": (
-                    "No model is configured (set GEMINI_API_KEY), so no patch was written for this root cause.")}
+                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": skip}
+            if llm.available():
+                run.event("remediating", f"{file}: skipped ({skip.split(',')[0].split(' so ')[0].lower()})")
             continue
         try:
             got, info = model_fix_file(file, items, sources)
             calls += 1
             cached += info["cached"]
-            run.event("remediating", f"{file}: {len(items)} root causes, {info['provider']}"
+            failed_in_row = 0
+            run.event("remediating", f"{file}: {len(items)} root causes, {info['provider']} {info['model']}"
                       + (" (cached)" if info["cached"] else f" in {info['latency_ms']} ms"))
         except llm.LLMUnavailable as exc:
-            got, info = {}, None
+            got, info = None, None
+            failed_in_row += 1
             run.event("remediating", f"{file}: model unavailable ({str(exc)[:120]})")
         for rc_id, c in items:
+            if got is None:
+                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": (
+                    "Every configured model was busy or out of quota for this file, so no patch was written. "
+                    "Run the fix again later.")}
+                continue
             fx = got.get(rc_id)
             if not fx:
                 fixes[rc_id] = {"tier": "human", "strategy": "model", "explanation": "The model returned no fix."}
@@ -580,15 +793,23 @@ def run_remediation(run_id: str) -> None:
                 tier = "human"
             elif c.family == "image-alt" and float(fx.get("confidence") or 0) < 0.6:
                 tier = "human"
-            fixes[rc_id] = {"tier": tier, "strategy": "model", "explanation": fx.get("explanation"),
-                            "question": fx.get("question"), "edits": edits if tier != "human" or edits else [],
+            explanation = fx.get("explanation")
+            unknown = undefined_classes(edits, sources)
+            if unknown:
+                explanation = (f"{explanation or ''} Check before merging: the patch uses the class "
+                               f"{', '.join(unknown)}, which no stylesheet in the project defines.").strip()
+            fixes[rc_id] = {"tier": tier, "strategy": "model", "explanation": explanation,
+                            "question": fx.get("question"), "edits": edits, "fixed_by": fx.get("fixed_by"),
                             "confidence": fx.get("confidence"), "model": info}
     run.stats(model={"calls": calls, "cached": cached, "configured": [p.name for p in llm.providers()]})
 
     # Validate each patch applies, in order, and record its own diff.
     working: dict[str, str] = {}
+    applied: dict[str, list[tuple[int, dict]]] = defaultdict(list)
     with session_scope() as s:
-        for rc in s.scalars(select(RootCause).where(RootCause.run_id == run_id).order_by(RootCause.id)):
+        rcs = s.scalars(select(RootCause).where(RootCause.run_id == run_id).order_by(RootCause.id)).all()
+        by_rc = {rc.id: rc for rc in rcs}
+        for rc in rcs:
             fx = fixes.get(rc.id, {})
             rc.tier = fx.get("tier", "human")
             rc.explanation = fx.get("explanation")
@@ -599,23 +820,39 @@ def run_remediation(run_id: str) -> None:
             if not edits:
                 rc.status = "no_patch"
                 continue
-            diffs = []
             try:
-                for file in dict.fromkeys(e["file"] for e in edits):
-                    before = working.get(file, sources[file])
-                    after = apply_edits(before, [e for e in edits if e["file"] == file])
-                    working[file] = after
-                    diffs.append(unified(file, before, after))
+                after, own, owners, bases = apply_root_cause(edits, working, applied, sources)
             except (ValueError, KeyError) as exc:
                 rc.status = "no_patch"
                 rc.tier = "human"
                 rc.explanation = (rc.explanation or "") + f" (Patch could not be applied: {exc})"
                 continue
-            rc.edits = edits
-            rc.diff = "".join(diffs)
+            if not own:
+                merge_into(by_rc[owners[0]], rc, rc_findings, "already makes this change")
+                continue
+            rc.edits = own
+            rc.diff = "".join(unified(f, working.get(f, sources[f]), after[f]) for f in after)
+            working.update(after)
+            for e in own:
+                applied[e["file"]].append((rc.id, e))
             rc.status = "proposed"
+            if owners:
+                rc.explanation = (rc.explanation or "") + " Part of this change is made by the patch for " + \
+                    ", ".join(f"\u201c{by_rc[o].title}\u201d" for o in owners) + "."
+            if bases:
+                rc.explanation = (rc.explanation or "") + " This patch applies on top of the patch for " + \
+                    ", ".join(f"\u201c{by_rc[o].title}\u201d" for o in bases) + "."
             if rc.tier == "safe":
                 rc.decision = "auto"
+
+        # Root causes the model says another root cause's edits already fix.
+        for rc in rcs:
+            target = by_rc.get(_as_int(fixes.get(rc.id, {}).get("fixed_by")))
+            while target is not None and target.status == "merged":
+                target = by_rc.get((target.verification or {}).get("merged_into"))
+            if rc.status == "no_patch" and not rc.edits and target is not None and target.id != rc.id \
+                    and target.status == "proposed":
+                merge_into(target, rc, rc_findings, "fixes these elements too")
 
     # --- verification agent
     verify(run, ws, sources, paths, baseline, rc_findings)
@@ -632,10 +869,15 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
 
     rejected: dict[int, str] = {}
     active = list(candidates)
-    after, meta, new = [], {}, []
+    after, meta, new, per_rc = [], {}, [], {}
     for round_no in range(1, 6):
+        files, skipped = overlay(active, sources)
+        for rc_id in skipped:
+            rejected[rc_id] = "it was written on top of a patch that was rejected, and does not apply without it"
+        active = [rc for rc in active if rc.id not in skipped]
+        if not active:
+            break
         run.event("verifying", f"Round {round_no}: rebuilding with {len(active)} patches and re-scanning {len(paths)} pages")
-        files = overlay(active, sources)
         after, meta = scan_build(ws, f"verify-{round_no}", files, paths)
         per_rc, new = compare(baseline, after, {rc.id: rc_findings[rc.id] for rc in active})
         if not new:

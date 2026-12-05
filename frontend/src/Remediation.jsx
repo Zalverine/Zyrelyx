@@ -102,7 +102,12 @@ function RunView({ id }) {
   const m = run.stats?.model
   const causes = run.root_causes || []
   const byTier = { safe: [], approve: [], human: [] }
-  causes.forEach((rc) => {
+  // A root cause another patch also fixes is shown inside that patch's card.
+  const mergedInto = {}
+  causes.filter((rc) => rc.status === 'merged').forEach((rc) => {
+    ;(mergedInto[rc.verification?.merged_into] ||= []).push(rc)
+  })
+  causes.filter((rc) => rc.status !== 'merged').forEach((rc) => {
     // A patch that failed verification or never existed is a person's job, whatever its tier.
     const tier = ['rejected', 'no_patch'].includes(rc.status) ? 'human' : rc.tier
     ;(byTier[tier] || byTier.human).push(rc)
@@ -128,7 +133,8 @@ function RunView({ id }) {
       </div>
 
       {run.stage === 'done' && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <PullRequestButton run={run} onDone={refresh} />
           <a className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700" href={api.patchUrl(id)}>
             Download patch (applied + approved)
           </a>
@@ -144,7 +150,7 @@ function RunView({ id }) {
             {TIER[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length}) · {TIER[tier].blurb}</span>
           </h3>
           <ul className="space-y-2">
-            {byTier[tier].map((rc) => <RootCauseCard key={rc.id} rc={rc} onChange={refresh} />)}
+            {byTier[tier].map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} onChange={refresh} />)}
           </ul>
         </div>
       ))}
@@ -162,6 +168,37 @@ function RunView({ id }) {
         )}
       </div>
     </div>
+  )
+}
+
+function PullRequestButton({ run, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const pr = run.stats?.pull_request
+  const source = run.stats?.source
+  if (pr) {
+    return (
+      <a href={pr.url} target="_blank" rel="noreferrer"
+        className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+        View pull request #{pr.number} ({pr.commits.length} commits)
+      </a>
+    )
+  }
+  const github = source?.host === 'github.com'
+  async function open() {
+    setBusy(true)
+    setError(null)
+    try { await api.openPullRequest(run.id); await onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <button onClick={open} disabled={busy || !github}
+        title={github ? 'One commit per accepted root cause' : 'Run against a GitHub repository to open a pull request'}
+        className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+        {busy ? 'Opening…' : 'Open pull request'}
+      </button>
+      {error && <span role="alert" className="text-sm text-red-700">{error}</span>}
+    </>
   )
 }
 
@@ -201,7 +238,7 @@ function Stat({ label, value, hint }) {
   )
 }
 
-function RootCauseCard({ rc, onChange }) {
+function RootCauseCard({ rc, also = [], onChange }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   async function decide(decision) {
@@ -221,6 +258,7 @@ function RootCauseCard({ rc, onChange }) {
             {ver.before != null && ` · re-scan ${ver.before} → ${ver.after}`}
             {rc.decision === 'approved' && ' · approved'}
             {rc.decision === 'rejected' && ' · rejected by you'}
+            {also.length > 0 && ` · also fixes ${also.length} other root cause${also.length > 1 ? 's' : ''}`}
           </span>
         </span>
         <span aria-hidden="true" className="text-slate-500">{open ? '−' : '+'}</span>
@@ -230,6 +268,14 @@ function RootCauseCard({ rc, onChange }) {
           {rc.explanation && <p>{rc.explanation}</p>}
           {rc.question && <p className="rounded bg-violet-50 p-2 text-violet-900"><b>Question:</b> {rc.question}</p>}
           {ver.reason && <p className="rounded bg-red-50 p-2 text-red-800"><b>Rejected:</b> {ver.reason}</p>}
+          {also.length > 0 && (
+            <div className="rounded bg-slate-50 p-2 text-xs text-slate-700">
+              <b>Also fixes</b> (counted in the re-scan above):
+              <ul className="mt-1 list-disc pl-5">
+                {also.map((o) => <li key={o.id}>{o.title} · {o.finding_count} failure{o.finding_count === 1 ? '' : 's'}</li>)}
+              </ul>
+            </div>
+          )}
           {rc.locations?.length > 0 && (
             <p className="text-xs text-slate-600">
               Source: {rc.locations.slice(0, 5).map((l) => `${l.src} (×${l.count})`).join(', ')}

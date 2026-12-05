@@ -19,7 +19,9 @@ before anything is proposed as a pull request.
 | Plan and execute: computed fixes plus model patches, in three tiers | Working |
 | Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
 | Patch download (`git apply`) | Working |
-| Pull request with one commit per root cause, measured scaling benchmark | Next |
+| Pull request on the source repo, one commit per accepted root cause | Working |
+| Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
+| Hosted deployment | Not decided yet |
 
 ## Architecture (current)
 
@@ -67,17 +69,42 @@ Four agents run as stages of one persisted state machine; the dashboard follows 
 landmarks) wait for a click. *Human* items have no verified patch; the card explains why
 and what to do, and asks a question when the model could not tell an image's purpose.
 
-**Models.** Free tiers only. Gemini (`gemini-3.5-flash`, then `gemini-3.1-flash-lite`,
-then `gemini-2.5-flash`, each with its own quota) with JSON output and image input, then
-Groq, then OpenRouter, using whichever keys are set. Every response is cached by a hash
-of the prompt, calls are paced per provider, and every call is logged to `llm_calls`.
-Without any key the loop still runs: computed fixes are applied and verified, and the
-rest are listed for a person.
+**Models.** Free tiers only. Gemini first (`gemini-3.8-flash`, `3.6-flash`, `3.5-flash`,
+`3.5-flash-lite`, `3.1-flash-lite`; each has its own quota) with JSON output and image
+input, then Groq, then OpenRouter, using whichever keys are set. Free keys get no Pro
+models (they answer 429 with a zero quota), so those are skipped for an hour after one
+try. A model that is overloaded (503, a per-minute 429, no answer within 45 s) moves to
+the back of the list for two minutes, so the next file starts with a model that answered.
+Every response is cached by a hash of the prompt, calls are paced per provider, every
+call is logged to `llm_calls`, and a run stops asking after 15 minutes of model time or
+three failed files in a row. Without any key the loop still runs: computed fixes are
+applied and verified, and the rest are listed for a person.
+
+**Overlapping answers.** One model answer can change the same element under two root
+causes (an icon link's name and its image's alt text). The second copy is not a failure:
+it is rebased onto the first patch when its target can still be found, or the root cause
+is folded into the patch that already fixes it and its failures are verified there. The
+model can also say so itself (`fixed_by`). Patches that add a CSS class no stylesheet in
+the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
 happens only in the remediation worker, as a non-root user with CPU and memory limits,
 with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
 model and GitHub keys are not visible to it.
+
+## From patch to pull request
+
+Give the run a GitHub repository, optionally a folder inside it:
+`https://github.com/you/site` or `https://github.com/you/monorepo/tree/main/apps/web`.
+The run records the exact commit it analysed. **Open pull request** then creates a branch
+`a11ypilot/fix-<run>` on top of that commit with **one commit per accepted root cause**
+(safe patches plus the ones you approved), each message stating the cause, the fix and
+the verified before/after count, and opens a pull request listing what was fixed and
+what still needs a person. It uses the Git Data API, so nothing is cloned or pushed from
+the server. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
+
+Large sites: pages built from the same template share their source, so verification
+re-scans at most 3 pages per template (`/products/:id`) and 60 pages overall.
 
 ## Run it
 
@@ -111,6 +138,62 @@ images without alt text, icon-only buttons and links, placeholder-only form fiel
 missing `lang` attribute, no `main` landmark, skipped heading levels, and an FAQ whose
 hidden answer contains an unlabelled image that only appears after interaction.
 Every issue is marked with a `KNOWN ISSUE` comment. Do not copy its patterns.
+
+## Benchmark
+
+```bash
+CATALOG_SIZE=200 docker compose up -d --build     # sample shop with 200 product pages
+python3 scripts/bench.py --workers 1,4,8 --runs 3 --kill
+```
+
+The script scales the browser workers, runs a discarded warm-up, crawls the site 3 times
+per setting, samples `docker stats`, and with `--kill` kills a worker mid-crawl to
+measure recovery. Timings come from page timestamps in Postgres.
+
+Measured on Dec 3, 2026 on a laptop with 10 cores and 16 threads (Docker Desktop on
+WSL2), crawling the sample shop with 200 product pages: 212 pages and 9,594 violations
+per crawl. Each worker has 1 CPU, 1 GiB, one Chromium and one page at a time.
+
+| Workers | Pages/s (mean ± sd of 3 runs) | Speed-up | Efficiency | Avg time per page |
+|---|---|---|---|---|
+| 1 | 0.65 ± 0.04 | 1.00x | 100% | 1.52 s |
+| 4 | 2.21 ± 0.02 | 3.42x | 85% | 1.74 s |
+| 8 | 2.97 ± 0.09 | 4.59x | 57% | 2.45 s |
+
+All 9 crawls finished every page with no retries and no failures. From 4 to 8 workers the
+time per page rises by 40% while the workers use about 4.9 of the 8 CPUs they are
+allowed, so the limit is not the workers' own CPU. Likely candidates are the single
+sample-site server, Postgres and the laptop's physical cores; we have not isolated it yet.
+
+**Worker failure.** With 4 workers, a worker container was killed with `docker kill` in the
+middle of a page. Another worker picked that page up 37.5 s later (late acknowledgement,
+40 s Redis visibility timeout) and the crawl finished all 212 pages with none failed.
+
+Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
+
+## Real model runs
+
+Two fix runs on the sample shop with a free Gemini key, on 15 representative pages of 212
+(at most 3 per page template). Full output, including every patch: [bench/model-runs](bench/model-runs).
+
+| Run | Code | Violations before → after (re-scan) | Patches verified / rejected | Model calls | Time |
+|---|---|---|---|---|---|
+| 1 | `d861be6` | 553 → 2 | 18 / 0 | 10 | 521 s |
+| 2 | `c634e12` | 553 → 0 | 21 / 0 | 12 | 422 s |
+
+Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out
+every time (90 s per timeout), so two files got no fix. Two root causes changed the same
+image, so one patch could not be applied. A footer patch named two example.com links
+"Facebook" and "Twitter", and a label used an `sr-only` class the site does not define.
+In run 2, busy models were moved aside after one failure (9 attempts failed with 503 or a
+timeout and fell through to the next model), the image root cause was folded into the
+link-name patch that already fixed it, the footer patch became a question for a person
+("What are the specific social media platforms for these links?"), and the label is visible.
+
+Every count above comes from rebuilding the patched code and scanning it again. Automated
+checks still cannot prove alt text is right: the size-chart alt text was read from the
+image and matches it, but run 2 calls the same team illustration decorative on one page
+and describes it on another. That is why patches that change words wait for a person.
 
 ## Tests
 

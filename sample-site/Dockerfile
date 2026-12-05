@@ -6,7 +6,9 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; \
     npm ci
 COPY . .
-RUN npm run build
+# Number of products (and product pages); raise it for the scaling benchmark.
+ARG CATALOG_SIZE=6
+RUN VITE_CATALOG_SIZE=$CATALOG_SIZE npm run build
 
 FROM nginx:1.27-alpine
 COPY --from=build /site/dist /usr/share/nginx/html

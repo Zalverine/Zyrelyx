@@ -1,0 +1,242 @@
+{
+  "started_at": "2026-12-03T12:59:08.574210+00:00",
+  "machine": {
+    "cpus": 16,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "docker": "29.10.1",
+    "worker_limits": "1 CPU, 1 GiB, one Chromium, one page at a time"
+  },
+  "config": {
+    "url": "http://sample-site:4173/",
+    "max_pages": 250,
+    "runs": 3
+  },
+  "series": [
+    {
+      "workers": 1,
+      "runs": [
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 340.19,
+          "pages_per_s": 0.623,
+          "avg_page_ms": 1574,
+          "p95_page_ms": 1865,
+          "avg_queue_wait_ms": 163109,
+          "scan_id": "3dc9d614e562",
+          "violations": 9594,
+          "per_worker": [
+            212
+          ],
+          "worker_cpu_pct_avg": 48.6,
+          "worker_mem_mib_peak": 601
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 340.29,
+          "pages_per_s": 0.623,
+          "avg_page_ms": 1575,
+          "p95_page_ms": 1912,
+          "avg_queue_wait_ms": 162901,
+          "scan_id": "7591d3849645",
+          "violations": 9594,
+          "per_worker": [
+            212
+          ],
+          "worker_cpu_pct_avg": 48.3,
+          "worker_mem_mib_peak": 579
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 304.47,
+          "pages_per_s": 0.696,
+          "avg_page_ms": 1415,
+          "p95_page_ms": 1476,
+          "avg_queue_wait_ms": 146895,
+          "scan_id": "3a243e93d21e",
+          "violations": 9594,
+          "per_worker": [
+            212
+          ],
+          "worker_cpu_pct_avg": 43.3,
+          "worker_mem_mib_peak": 603
+        }
+      ]
+    },
+    {
+      "workers": 4,
+      "runs": [
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 95.44,
+          "pages_per_s": 2.221,
+          "avg_page_ms": 1736,
+          "p95_page_ms": 2144,
+          "avg_queue_wait_ms": 41995,
+          "scan_id": "41bc8cf327b2",
+          "violations": 9594,
+          "per_worker": [
+            55,
+            53,
+            53,
+            51
+          ],
+          "worker_cpu_pct_avg": 201.5,
+          "worker_mem_mib_peak": 1540
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 96.82,
+          "pages_per_s": 2.19,
+          "avg_page_ms": 1756,
+          "p95_page_ms": 2090,
+          "avg_queue_wait_ms": 39682,
+          "scan_id": "d2455c36ce20",
+          "violations": 9594,
+          "per_worker": [
+            55,
+            54,
+            53,
+            50
+          ],
+          "worker_cpu_pct_avg": 204.5,
+          "worker_mem_mib_peak": 1640
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 95.37,
+          "pages_per_s": 2.223,
+          "avg_page_ms": 1736,
+          "p95_page_ms": 1977,
+          "avg_queue_wait_ms": 38983,
+          "scan_id": "2efc665ded66",
+          "violations": 9594,
+          "per_worker": [
+            55,
+            54,
+            53,
+            50
+          ],
+          "worker_cpu_pct_avg": 203.8,
+          "worker_mem_mib_peak": 1692
+        }
+      ]
+    },
+    {
+      "workers": 8,
+      "runs": [
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 73.95,
+          "pages_per_s": 2.867,
+          "avg_page_ms": 2538,
+          "p95_page_ms": 3156,
+          "avg_queue_wait_ms": 28854,
+          "scan_id": "073f0a418113",
+          "violations": 9594,
+          "per_worker": [
+            27,
+            27,
+            27,
+            27,
+            27,
+            26,
+            26,
+            25
+          ],
+          "worker_cpu_pct_avg": 493.4,
+          "worker_mem_mib_peak": 2936
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 70.76,
+          "pages_per_s": 2.996,
+          "avg_page_ms": 2425,
+          "p95_page_ms": 3054,
+          "avg_queue_wait_ms": 26987,
+          "scan_id": "4bd911f955a1",
+          "violations": 9594,
+          "per_worker": [
+            28,
+            27,
+            27,
+            27,
+            27,
+            26,
+            25,
+            25
+          ],
+          "worker_cpu_pct_avg": 487.6,
+          "worker_mem_mib_peak": 3017
+        },
+        {
+          "pages_done": 212,
+          "pages_failed": 0,
+          "retried_pages": 0,
+          "elapsed_s": 69.5,
+          "pages_per_s": 3.051,
+          "avg_page_ms": 2386,
+          "p95_page_ms": 2938,
+          "avg_queue_wait_ms": 25440,
+          "scan_id": "0d600933e9cb",
+          "violations": 9594,
+          "per_worker": [
+            28,
+            27,
+            27,
+            26,
+            26,
+            26,
+            26,
+            26
+          ],
+          "worker_cpu_pct_avg": 481.6,
+          "worker_mem_mib_peak": 3014
+        }
+      ]
+    }
+  ],
+  "kill_test": {
+    "workers": 4,
+    "killed": {
+      "worker": "worker@643a7cf0464f",
+      "page": "http://sample-site:4173/products",
+      "at": 1796304307.6871092,
+      "at_iso": "2026-12-03T13:25:07.687185+00:00"
+    },
+    "pages_done": 212,
+    "pages_failed": 0,
+    "retried_pages": 1,
+    "elapsed_s": 151.41,
+    "pages_per_s": 1.4,
+    "avg_page_ms": 1559,
+    "p95_page_ms": 2028,
+    "avg_queue_wait_ms": 44953,
+    "scan_id": "60e84953e745",
+    "violations": 9594,
+    "per_worker": [
+      71,
+      71,
+      70
+    ],
+    "reclaimed_after_s": 37.5,
+    "reclaimed_page_status": "done",
+    "reclaimed_by": "worker@5e9b8f09ae90"
+  },
+  "finished_at": "2026-12-03T13:27:34.059253+00:00"
+}

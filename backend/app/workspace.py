@@ -74,14 +74,33 @@ def is_sample(repo_url: str | None) -> bool:
     return not repo_url or repo_url.strip().lower() in ("sample", "sample-site", "bundled")
 
 
-GIT_URL = re.compile(r"^https://(github\.com|gitlab\.com|bitbucket\.org)/[\w.-]+/[\w.-]+?(\.git)?/?$")
+REPO_URL = re.compile(
+    r"^https://(?P<host>github\.com|gitlab\.com|bitbucket\.org)/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+?)(?:\.git)?"
+    r"(?:/tree/(?P<branch>[\w.-]+)(?:/(?P<subdir>[\w./-]+?))?)?/?$"
+)
+
+
+def parse_repo_url(url: str) -> dict:
+    """https://github.com/owner/repo[/tree/branch[/sub/dir]] -> parts. Raises WorkspaceError."""
+    m = REPO_URL.match(url.strip())
+    if not m:
+        raise WorkspaceError(
+            "repository must look like https://github.com/owner/repo, optionally /tree/<branch>/<folder>"
+        )
+    parts = m.groupdict()
+    subdir = (parts.get("subdir") or "").strip("/")
+    if ".." in subdir.split("/"):
+        raise WorkspaceError("folder must not contain '..'")
+    parts["subdir"] = subdir
+    return parts
 
 
 @dataclass
 class Workspace:
     root: Path  # the run's folder
-    pristine: Path  # untouched source, read-only reference
+    pristine: Path  # untouched project source (the repo's subfolder, if one was given)
     label: str
+    source: dict  # {host, owner, repo, branch, sha, subdir} for git sources; {} for the sample
 
     def source_files(self) -> list[str]:
         out = []
@@ -105,27 +124,48 @@ def prepare(run_id: str, repo_url: str | None) -> Workspace:
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
-    pristine = root / "src"
     if is_sample(repo_url):
+        pristine = root / "src"
         shutil.copytree(
             SAMPLE_SITE_DIR,
             pristine,
             ignore=shutil.ignore_patterns("node_modules", "dist", "a11ypilot-dist"),
         )
-        label = "bundled sample site"
+        label, source = "bundled sample site", {}
     else:
-        url = repo_url.strip()
-        if not GIT_URL.match(url):
-            raise WorkspaceError("repository must be an https URL on github.com, gitlab.com or bitbucket.org")
+        parts = parse_repo_url(repo_url)
+        url = f"https://{parts['host']}/{parts['owner']}/{parts['repo']}.git"
         clone_url = url
-        if GITHUB_TOKEN and "github.com" in url:
+        if GITHUB_TOKEN and parts["host"] == "github.com":
             clone_url = url.replace("https://", f"https://x-access-token:{GITHUB_TOKEN}@", 1)
-        _run(["git", "clone", "--depth", "1", clone_url, str(pristine)], cwd=root, timeout=300)
-        shutil.rmtree(pristine / ".git", ignore_errors=True)
-        label = url
+        checkout = root / "repo"
+        cmd = ["git", "clone", "--depth", "1"]
+        if parts.get("branch"):
+            cmd += ["--branch", parts["branch"]]
+        _run(cmd + [clone_url, str(checkout)], cwd=root, timeout=300)
+        sha = _run(["git", "rev-parse", "HEAD"], cwd=checkout).strip()
+        branch = parts.get("branch") or _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=checkout).strip()
+        shutil.rmtree(checkout / ".git", ignore_errors=True)
+        pristine = (checkout / parts["subdir"]) if parts["subdir"] else checkout
+        if not pristine.is_dir():
+            raise WorkspaceError(f"folder {parts['subdir']!r} not found in the repository")
+        label = repo_url.strip()
+        source = {**parts, "branch": branch, "sha": sha}
     if not (pristine / "package.json").exists():
-        raise WorkspaceError("no package.json at the repository root; only Vite projects are supported for fixes")
-    return Workspace(root=root, pristine=pristine, label=label)
+        raise WorkspaceError("no package.json in the project folder; only Vite projects are supported for fixes")
+    return Workspace(root=root, pristine=pristine, label=label, source=source)
+
+
+def open_existing(run_id: str, source: dict) -> Workspace:
+    """Re-open a finished run's workspace (for exports and pull requests)."""
+    root = WORK_ROOT / run_id
+    if source:
+        pristine = root / "repo" / source["subdir"] if source.get("subdir") else root / "repo"
+    else:
+        pristine = root / "src"
+    if not pristine.is_dir():
+        raise WorkspaceError("the run's workspace has been cleaned up; start a new run")
+    return Workspace(root=root, pristine=pristine, label="", source=source)
 
 
 def materialise(ws: Workspace, name: str, files: dict[str, str]) -> Path:

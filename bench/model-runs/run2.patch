@@ -1,0 +1,254 @@
+# 23: Low colour contrast: design token --color-muted (#a3a3a3)
+# 24: Content outside landmark regions: wrapper at src/App.jsx:20:7
+# 25: Buttons or links with no accessible name in src/components/Header.jsx
+# 26: Content outside landmark regions: wrapper at src/components/Header.jsx:8:5
+# 27: Buttons or links with no accessible name in src/components/Footer.jsx
+# 28: Content outside landmark regions: wrapper at src/components/Footer.jsx:6:5
+# 29: Low colour contrast: design token --color-brand (#7fb3ff)
+# 30: Page language not declared
+# 32: Images without a text alternative in src/components/ProductCard.jsx
+# 33: Buttons or links with no accessible name in src/components/ProductCard.jsx
+# 34: Images without a text alternative in src/pages/ProductDetail.jsx
+# 35: Form fields without labels in src/pages/ProductDetail.jsx
+# 36: Heading levels skip in src/pages/BlogPost.jsx
+# 37: Images without a text alternative in src/pages/BlogPost.jsx
+# 38: Heading levels skip in src/pages/Home.jsx
+# 39: Images without a text alternative in src/pages/Home.jsx
+# 40: Form fields without labels in src/pages/Products.jsx
+# 41: Images without a text alternative in src/pages/About.jsx
+# 42: Form fields without labels in src/pages/Contact.jsx
+# 43: Images without a text alternative in src/pages/Help.jsx
+# 44: Form fields without labels in src/pages/Account.jsx
+--- a/index.html
++++ b/index.html
+@@ -1,5 +1,5 @@
+ <!doctype html>
+-<html>
++<html lang="en">
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -17,7 +17,7 @@
+   return (
+     <>
+       <Header />
+-      <div className="container">
++      <main className="container">
+         <Routes>
+           <Route path="/" element={<Home />} />
+           <Route path="/products" element={<Products />} />
+@@ -31,7 +31,7 @@
+           <Route path="/help" element={<Help />} />
+           <Route path="*" element={<h1>Page not found</h1>} />
+         </Routes>
+-      </div>
++      </main>
+       <Footer />
+     </>
+   )
+--- a/src/components/Footer.jsx
++++ b/src/components/Footer.jsx
+@@ -3,17 +3,17 @@
+ // KNOWN ISSUES: low-contrast text, social links with no text.
+ export default function Footer() {
+   return (
+-    <div className="footer">
++    <footer className="footer">
+       <div className="container">
+         <p>© 2026 BrightCart. Prices include VAT where applicable.</p>
+         <p>
+           <Link to="/about">About</Link> · <Link to="/contact">Contact</Link> · <Link to="/help">Help</Link>
+         </p>
+         <div className="social">
+-          <a href="https://example.com/brightcart"><svg width="20" height="20"><rect width="20" height="20" fill="#999" /></svg></a>
+-          <a href="https://example.org/brightcart"><svg width="20" height="20"><circle cx="10" cy="10" r="10" fill="#999" /></svg></a>
++          <a href="https://example.com/brightcart" aria-label="Social Media"><svg width="20" height="20"><rect width="20" height="20" fill="#999" /></svg></a>
++          <a href="https://example.org/brightcart" aria-label="Social Media"><svg width="20" height="20"><circle cx="10" cy="10" r="10" fill="#999" /></svg></a>
+         </div>
+       </div>
+-    </div>
++    </footer>
+   )
+ }
+--- a/src/components/Header.jsx
++++ b/src/components/Header.jsx
+@@ -5,7 +5,7 @@
+ export default function Header() {
+   const [open, setOpen] = useState(false)
+   return (
+-    <div className="header">
++    <header className="header">
+       <div className="container">
+         <Link className="logo" to="/">BrightCart</Link>
+         <div className="nav">
+@@ -15,8 +15,8 @@
+           <Link to="/about">About</Link>
+         </div>
+         <div>
+-          <button className="icon-btn"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" stroke="#333" fill="none" /></svg></button>{' '}
+-          <button className="icon-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
++          <button className="icon-btn" aria-label="Search"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" stroke="#333" fill="none" /></svg></button>{' '}
++          <button className="icon-btn" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+             <svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12" stroke="#333" /></svg>
+           </button>
+           {open && (
+@@ -24,11 +24,11 @@
+               <Link to="/account">Account</Link>
+               <Link to="/contact">Contact</Link>
+               <Link to="/help">Help</Link>
+-              <a href="/cart"><img src="/img/product-1.svg" width="24" height="16" /></a>
++              <a href="/cart" aria-label="Cart"><img src="/img/product-1.svg" width="24" height="16" alt="" /></a>
+             </div>
+           )}
+         </div>
+       </div>
+-    </div>
++    </header>
+   )
+ }
+--- a/src/components/ProductCard.jsx
++++ b/src/components/ProductCard.jsx
+@@ -5,8 +5,8 @@
+ export default function ProductCard({ product }) {
+   return (
+     <div className="card">
+-      <Link to={`/products/${product.id}`}>
+-        <img src={product.image} />
++      <Link to={`/products/${product.id}`} aria-label={product.name}>
++        <img src={product.image} alt={product.name} />
+       </Link>
+       <div className="card-body">
+         <div><b>{product.name}</b></div>
+--- a/src/pages/About.jsx
++++ b/src/pages/About.jsx
+@@ -3,7 +3,7 @@
+   return (
+     <>
+       <h1>About BrightCart</h1>
+-      <img src="/img/team.svg" />
++      <img src="/img/team.svg" alt="Illustration of the team" />
+       <p>We are a small team making durable everyday goods since 2019.</p>
+       <p className="muted">Based in Lisbon and Pune.</p>
+     </>
+--- a/src/pages/Account.jsx
++++ b/src/pages/Account.jsx
+@@ -6,7 +6,7 @@
+       <form className="form" onSubmit={(e) => e.preventDefault()}>
+         <input type="email" placeholder="Email" />
+         <input type="password" placeholder="Password" />
+-        <div><input type="checkbox" /> <span className="muted">Keep me signed in</span></div>
++        <div><label><input type="checkbox" /> <span className="muted">Keep me signed in</span></label></div>
+         <button className="btn" type="submit">Sign in</button>
+         <p className="muted">Forgot your password? Contact support.</p>
+       </form>
+--- a/src/pages/BlogPost.jsx
++++ b/src/pages/BlogPost.jsx
+@@ -9,9 +9,9 @@
+     <article>
+       <h1>{post.title}</h1>
+       <p className="muted">{post.date} · 4 min read</p>
+-      <img src="/img/team.svg" />
++      <img src="/img/team.svg" alt="" />
+       <p>{post.excerpt} We wrote this guide after hearing the same question from customers every week.</p>
+-      <h5>What you will need</h5>
++      <h2>What you will need</h2>
+       <p>A gentle detergent, a drying rack and a little patience.</p>
+     </article>
+   )
+--- a/src/pages/Contact.jsx
++++ b/src/pages/Contact.jsx
+@@ -7,7 +7,8 @@
+       <form className="form" onSubmit={(e) => e.preventDefault()}>
+         <input type="text" placeholder="Your name" />
+         <input type="email" placeholder="Email" />
+-        <select>
++        <label htmlFor="subject">Subject</label>
++        <select id="subject">
+           <option>Order question</option>
+           <option>Returns</option>
+           <option>Something else</option>
+--- a/src/pages/Help.jsx
++++ b/src/pages/Help.jsx
+@@ -4,7 +4,7 @@
+ // contains an image without alt text, so it is only found after interaction.
+ const faqs = [
+   { q: 'How long does shipping take?', a: 'Orders ship within 2 working days and arrive in 3 to 5.' },
+-  { q: 'What sizes do you stock?', a: 'See the chart below.', img: '/img/size-chart.svg' },
++  { q: 'What sizes do you stock?', a: 'See the chart below.', img: '/img/size-chart.svg', alt: 'Size chart: S 36-38, M 40-42, L 44-46' },
+   { q: 'Can I return a gift?', a: 'Yes, within 30 days, with the gift receipt.' },
+ ]
+ 
+@@ -21,7 +21,7 @@
+           {open === i && (
+             <div>
+               <p className="muted">{f.a}</p>
+-              {f.img && <img src={f.img} />}
++              {f.img && <img src={f.img} alt={f.alt} />}
+             </div>
+           )}
+         </div>
+--- a/src/pages/Home.jsx
++++ b/src/pages/Home.jsx
+@@ -7,13 +7,13 @@
+   return (
+     <>
+       <div className="hero">
+-        <img src="/img/hero.svg" />
++        <img src="/img/hero.svg" alt="" />
+         <div className="hero-text">
+           <h1>Everyday goods, made well</h1>
+           <Link className="btn" to="/products">Shop the collection</Link>
+         </div>
+       </div>
+-      <h4>Bestsellers</h4>
++      <h2>Bestsellers</h2>
+       <p className="muted">Our most-loved pieces this season.</p>
+       <div className="grid">
+         {products.slice(0, 3).map((p) => <ProductCard key={p.id} product={p} />)}
+--- a/src/pages/ProductDetail.jsx
++++ b/src/pages/ProductDetail.jsx
+@@ -10,14 +10,14 @@
+     <>
+       <p className="muted"><Link to="/products">Shop</Link> / {product.category}</p>
+       <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
+-        <img src={product.image} width="420" />
++        <img src={product.image} alt={product.name} width="420" />
+         <div>
+           <h1>{product.name}</h1>
+           <p className="muted">${product.price} · Free returns within 30 days</p>
+-          <input type="number" defaultValue="1" style={{ width: 64 }} />{' '}
++          <label>Quantity <input type="number" defaultValue="1" style={{ width: 64 }} /></label>{' '}
+           <button className="btn">Add to cart</button>
+           <h2>Size guide</h2>
+-          <img src="/img/size-chart.svg" />
++          <img src="/img/size-chart.svg" alt="Size chart: S 36-38, M 40-42, L 44-46" />
+         </div>
+       </div>
+     </>
+--- a/src/pages/Products.jsx
++++ b/src/pages/Products.jsx
+@@ -7,7 +7,8 @@
+     <>
+       <h1>Shop</h1>
+       <p className="muted">{products.length} products</p>
+-      <select style={{ marginBottom: 16 }}>
++      <label htmlFor="sort-select">Sort by</label>
++      <select id="sort-select" style={{ marginBottom: 16 }}>
+         <option>Featured</option>
+         <option>Price: low to high</option>
+         <option>Price: high to low</option>
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -5,8 +5,8 @@
+  */
+ :root {
+   --color-text: #1d1d1f;
+-  --color-muted: #a3a3a3;
+-  --color-brand: #7fb3ff;
++  --color-muted: #757575;
++  --color-brand: #076cff;
+   --color-brand-text: #ffffff;
+   --color-surface: #ffffff;
+   --color-border: #e5e5e5;

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert
 
 from .celery_app import celery_app
@@ -53,7 +55,33 @@ def scan_page_task(self, page_id: int) -> None:
         return
 
     new_page_ids: list[int] = []
+    for attempt in range(3):
+        try:
+            new_page_ids = _record_result(page_id, scan_id, depth, origin, result)
+            break
+        except OperationalError as exc:  # deadlock or lost connection: the transaction rolled back
+            log.warning("recording %s failed (attempt %s): %s", url, attempt + 1, exc)
+            if attempt == 2:
+                _fail_or_retry(page_id, scan_id, attempts, f"could not save results: {exc}"[:500])
+                return
+            time.sleep(0.2 * (attempt + 1))
+
+    for pid in new_page_ids:
+        scan_page_task.delay(pid)
+    _maybe_finish(scan_id)
+
+
+def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) -> list[int]:
+    """Save one page's results and enqueue its new links, in one transaction.
+
+    The scan row is locked first, with FOR NO KEY UPDATE, so every worker takes its locks
+    in the same order. (Inserting findings takes a KEY SHARE lock on the scan through the
+    foreign key; a later plain FOR UPDATE would conflict with other workers' KEY SHARE
+    locks and deadlock.)
+    """
+    new_page_ids: list[int] = []
     with session_scope() as s:
+        scan = s.execute(select(Scan).where(Scan.id == scan_id).with_for_update(key_share=True)).scalar_one()
         page = s.get(Page, page_id)
         finished = utcnow()
         page.status = "done"
@@ -81,8 +109,7 @@ def scan_page_task(self, page_id: int) -> None:
             for r in result.results
         )
 
-        # Lock the scan row so concurrent workers cannot overshoot max_pages.
-        scan = s.execute(select(Scan).where(Scan.id == scan_id).with_for_update()).scalar_one()
+        # The lock taken above also keeps concurrent workers from overshooting max_pages.
         links = []
         for href in result.links:
             link = same_site_link(result.final_url, href, origin)
@@ -104,10 +131,7 @@ def scan_page_task(self, page_id: int) -> None:
                 if new_id is not None:
                     new_page_ids.append(new_id)
                     room -= 1
-
-    for pid in new_page_ids:
-        scan_page_task.delay(pid)
-    _maybe_finish(scan_id)
+    return new_page_ids
 
 
 def _fail_or_retry(page_id: int, scan_id: str, attempts: int, error: str) -> None:

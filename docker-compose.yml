@@ -1,6 +1,7 @@
 # Full A11yPilot stack. Scale browser workers with:
 #   docker compose up -d --scale worker=4
-# Model keys go in .env (see .env.example); only the remediation worker receives them.
+# Keys go in .env (see .env.example). The remediation worker uses the model keys; the API
+# uses GITHUB_TOKEN to open pull requests. Browser workers receive no keys.
 services:
   postgres:
     image: postgres:16-alpine
@@ -33,6 +34,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       ALLOWED_PRIVATE_HOSTS: sample-site
       WORK_ROOT: /work
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - work:/work
     depends_on:
@@ -84,7 +88,10 @@ services:
       - "8080:8080"
 
   sample-site:
-    build: ./sample-site
+    build:
+      context: ./sample-site
+      args:
+        CATALOG_SIZE: ${CATALOG_SIZE:-6}
     ports:
       - "4173:4173"
 

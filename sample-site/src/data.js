@@ -1,11 +1,27 @@
-export const products = [
-  { id: 1, name: 'Canvas Tote', category: 'Bags', price: 29, image: '/img/product-1.svg' },
-  { id: 2, name: 'Linen Shirt', category: 'Clothing', price: 59, image: '/img/product-2.svg' },
-  { id: 3, name: 'Ceramic Mug', category: 'Home', price: 18, image: '/img/product-3.svg' },
-  { id: 4, name: 'Wool Beanie', category: 'Accessories', price: 24, image: '/img/product-4.svg' },
-  { id: 5, name: 'Desk Lamp', category: 'Home', price: 79, image: '/img/product-5.svg' },
-  { id: 6, name: 'Trail Bottle', category: 'Outdoors', price: 22, image: '/img/product-6.svg' },
+const base = [
+  { name: 'Canvas Tote', category: 'Bags', price: 29 },
+  { name: 'Linen Shirt', category: 'Clothing', price: 59 },
+  { name: 'Ceramic Mug', category: 'Home', price: 18 },
+  { name: 'Wool Beanie', category: 'Accessories', price: 24 },
+  { name: 'Desk Lamp', category: 'Home', price: 79 },
+  { name: 'Trail Bottle', category: 'Outdoors', price: 22 },
 ]
+
+// Catalogue size is a build setting so the same site can be scanned at 6 or 300 products
+// for the scaling benchmark: VITE_CATALOG_SIZE=200 npm run build
+const size = Math.max(1, Number(import.meta.env.VITE_CATALOG_SIZE) || base.length)
+
+export const products = Array.from({ length: size }, (_, i) => {
+  const b = base[i % base.length]
+  const series = Math.floor(i / base.length)
+  return {
+    id: i + 1,
+    name: series ? `${b.name} No. ${series + 1}` : b.name,
+    category: b.category,
+    price: b.price + series,
+    image: `/img/product-${(i % base.length) + 1}.svg`,
+  }
+})
 
 export const posts = [
   { slug: 'caring-for-linen', title: 'Caring for linen', date: 'Nov 12, 2026', excerpt: 'Wash cold, dry flat, and skip the iron.' },
