@@ -8,10 +8,10 @@ from collections import Counter, defaultdict
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .celery_app import celery_app
-from .config import CORS_ORIGINS, MAX_PAGES_LIMIT
+from .config import CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, PUBLIC_DEMO
 from fastapi.responses import PlainTextResponse
 
 from .db import Finding, Page, RemediationRun, RootCause, Scan, init_db, session_scope
@@ -59,7 +59,7 @@ def _scan_summary(scan: Scan) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True}
+    return {"ok": True, "public_demo": PUBLIC_DEMO, "max_pages": MAX_PAGES_LIMIT}
 
 
 @app.post("/api/scans", status_code=201)
@@ -69,6 +69,10 @@ def create_scan(body: ScanIn) -> dict:
     except UnsafeURL as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     with session_scope() as s:
+        if MAX_ACTIVE_SCANS:
+            active = s.scalar(select(func.count()).select_from(Scan).where(Scan.status.in_(("queued", "crawling"))))
+            if active >= MAX_ACTIVE_SCANS:
+                raise HTTPException(429, f"{active} scans are already running on this demo. Try again in a minute.")
         scan = Scan(
             target_url=url,
             origin=origin_of(url),
@@ -285,13 +289,19 @@ def _run_out(run: RemediationRun, with_causes: bool = True) -> dict:
 
 @app.post("/api/scans/{scan_id}/remediations", status_code=201)
 def start_remediation(scan_id: str, body: RemediationIn) -> dict:
+    from . import workspace
+
     with session_scope() as s:
         scan = s.get(Scan, scan_id)
         if scan is None:
             raise HTTPException(404, "scan not found")
         if scan.status != "done":
             raise HTTPException(409, "wait for the scan to finish")
-        run = RemediationRun(scan_id=scan_id, repo_url=body.repo_url or scan.repo_url, events=[], stats={})
+        repo_url = body.repo_url or scan.repo_url
+        if PUBLIC_DEMO and not workspace.is_sample(repo_url) and repo_url.strip() not in DEMO_REPOS:
+            raise HTTPException(403, "This public demo fixes only the bundled sample site, because building a "
+                                     "repository runs its code. Run A11yPilot yourself to fix your own repository.")
+        run = RemediationRun(scan_id=scan_id, repo_url=repo_url, events=[], stats={})
         s.add(run)
         s.flush()
         out = _run_out(run, with_causes=False)
@@ -384,6 +394,8 @@ def create_pull_request(run_id: str) -> dict:
             raise HTTPException(404, "run not found")
         if run.stage != "done":
             raise HTTPException(409, "wait for the run to finish")
+        if PUBLIC_DEMO:
+            raise HTTPException(403, "Pull requests are turned off on the public demo.")
         existing = (run.stats or {}).get("pull_request")
         if existing:
             return existing

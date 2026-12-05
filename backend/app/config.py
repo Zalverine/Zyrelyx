@@ -19,4 +19,12 @@ PAGE_TIMEOUT_MS = int(os.getenv("PAGE_TIMEOUT_MS", "15000"))
 # Max interactive controls (menus, dialogs, disclosures) opened per page before re-scanning.
 MAX_INTERACTIONS = int(os.getenv("MAX_INTERACTIONS", "4"))
 
+# Public demo. Anyone may scan public sites, but fixing installs and builds the project under
+# repair, which runs its code, so fixes run only on the bundled sample site and on the
+# repositories listed in DEMO_REPOS. Pull requests are off.
+PUBLIC_DEMO = os.getenv("PUBLIC_DEMO", "").lower() not in ("", "0", "false", "no")
+DEMO_REPOS = set(_list("DEMO_REPOS"))
+# Scans that may be queued or crawling at once (0 = no limit), so one visitor can't fill the queue.
+MAX_ACTIVE_SCANS = int(os.getenv("MAX_ACTIVE_SCANS", "0"))
+
 CORS_ORIGINS = _list("CORS_ORIGINS", "*")

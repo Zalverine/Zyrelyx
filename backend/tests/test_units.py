@@ -159,3 +159,11 @@ def test_gemini_moves_busy_models_back_and_skips_missing_ones(monkeypatch):
     assert g.call("s", "p", []) == {"ok": True} and g.last_model == "d"
     assert calls == ["a", "b", "c", "d"]
     assert g.order() == ["d", "a", "b"]  # busy ones last, the missing one gone
+
+
+def test_fingerprint_ignores_attributes_a_fix_adds():
+    def html_finding(html):
+        return F("/", "landmark-one-main", "violation", "initial", "moderate", "help", ["html"], html, None, {})
+
+    assert fingerprint(html_finding("<html>")) == fingerprint(html_finding('<html lang="en">'))
+    assert fingerprint(html_finding("<html>")) != fingerprint(html_finding('<html class="dark">'))

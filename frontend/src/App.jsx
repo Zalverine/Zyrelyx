@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api } from './api.js'
+import { useDemo } from './demo.js'
 import { RemediationPanel } from './Remediation.jsx'
 
 const STATUS_STYLES = {
@@ -66,6 +67,7 @@ export default function App() {
           <WorkerPill />
         </div>
       </header>
+      <DemoNotice />
       <main className="mx-auto max-w-6xl px-4 py-6">
         {scanId ? <ScanDetail id={scanId} /> : <Home />}
       </main>
@@ -73,14 +75,32 @@ export default function App() {
   )
 }
 
+function DemoNotice() {
+  const demo = useDemo()
+  if (!demo) return null
+  return (
+    <div className="border-b border-amber-200 bg-amber-50">
+      <p className="mx-auto max-w-6xl px-4 py-2 text-sm text-amber-900">
+        Public demo. Scan any public site, or the bundled shop at <code>http://sample-site:4173/</code>.
+        Fixes run on the bundled shop only, because building a repository runs its code; run A11yPilot
+        yourself to fix your own.
+      </p>
+    </div>
+  )
+}
+
 function WorkerPill() {
   const { data } = usePoll(api.workers, [], 5000)
-  const workers = data || []
+  const all = data || []
+  // Browser workers crawl pages; the remediator runs the fix agents.
+  const workers = all.filter((w) => !w.name.startsWith('remediator@'))
   const busy = workers.filter((w) => w.active > 0).length
+  const agents = all.length - workers.length
   return (
-    <span className="text-sm text-slate-600" title={workers.map((w) => w.name).join(', ')}>
+    <span className="text-sm text-slate-600" title={all.map((w) => w.name).join(', ')}>
       <span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${workers.length ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-      {workers.length} worker{workers.length === 1 ? '' : 's'} online · {busy} busy
+      {workers.length} browser worker{workers.length === 1 ? '' : 's'} online · {busy} busy
+      {agents > 0 && ' · fix agents ready'}
     </span>
   )
 }
@@ -114,6 +134,7 @@ function Home() {
 }
 
 function NewScan({ onCreated }) {
+  const demo = useDemo()
   const [url, setUrl] = useState('http://sample-site:4173/')
   const [repo, setRepo] = useState('')
   const [maxPages, setMaxPages] = useState(50)
@@ -145,7 +166,8 @@ function NewScan({ onCreated }) {
       </label>
       <label className="block text-sm font-medium">
         Source repository <span className="font-normal text-slate-600">(optional, used for fixes)</span>
-        <input className={field} value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/you/site" />
+        <input className={field} value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
+          placeholder={demo ? 'The demo fixes the bundled shop only' : 'https://github.com/you/site'} />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm font-medium">

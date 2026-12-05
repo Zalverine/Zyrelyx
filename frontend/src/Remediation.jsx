@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { useDemo } from './demo.js'
 
 const STAGES = [
   { id: 'analysis', label: 'Analysis', match: ['queued', 'preparing', 'baseline', 'analysing'], hint: 'instrumented build, re-scan' },
@@ -50,6 +51,7 @@ export function RemediationPanel({ scan }) {
   }
 
   const latest = runs[0]
+  const demo = useDemo()
   return (
     <section aria-labelledby="fix-heading" className="space-y-4 rounded-xl border border-indigo-200 bg-white p-5">
       <div className="flex flex-wrap items-end gap-3">
@@ -61,8 +63,9 @@ export function RemediationPanel({ scan }) {
         </div>
         <label className="text-sm font-medium">
           Source repository
-          <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="sample (bundled) or https://github.com/…"
-            className="mt-1 block w-72 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
+            placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
+            className="mt-1 block w-72 rounded-md border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
         </label>
         <button onClick={start} disabled={busy || scan.status !== 'done'}
           className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">

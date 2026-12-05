@@ -116,6 +116,9 @@ class F:
 
 
 _NTH = re.compile(r":nth-(child|of-type)\(\d+\)")
+# Attributes that accessibility fixes add. They must not change an element's identity, or
+# adding lang="en" to <html> would turn its unrelated landmark failure into a "new" one.
+_FIX_ATTR = re.compile(r"^(lang|dir|alt|title|role|tabindex|id|for|aria-[\w-]+)$")
 _TAG = re.compile(r"^<([a-zA-Z0-9-]+)([^>]*)>")
 _ATTR = re.compile(r'([\w:-]+)(?:="([^"]*)")?')
 
@@ -132,7 +135,8 @@ def fingerprint(f: "F") -> str:
         attrs = dict(_ATTR.findall(m.group(2)))
         classes = " ".join(sorted((attrs.get("class") or "").split()))
         keep = {k: attrs[k] for k in ("src", "href", "type") if k in attrs}
-        skeleton = f"{m.group(1)}|{classes}|{','.join(sorted(a for a in attrs if a != 'data-a11y-src'))}|{keep}"
+        names = sorted(a for a in attrs if a != "data-a11y-src" and not _FIX_ATTR.match(a))
+        skeleton = f"{m.group(1)}|{classes}|{','.join(names)}|{keep}"
     return hashlib.sha1(f"{f.rule}|{f.page}|{selector}|{skeleton}".encode()).hexdigest()[:16]
 
 
