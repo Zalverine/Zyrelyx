@@ -75,7 +75,8 @@ sudo tailscale funnel --bg 8088      # approve the prompts: it turns on HTTPS an
 tailscale funnel status              # shows https://a11ypilot.<tailnet>.ts.net
 ```
 
-`--bg` keeps the Funnel on after reboots. The address stays the same as long as the
+`--bg` keeps the Funnel on after reboots. If a Funnel already points at another local port
+(for example 8080), set `TUNNEL_PORT=8080` when you start the stack instead of changing it. The address stays the same as long as the
 machine name and the tailnet name stay the same, so rename the tailnet (Tailscale admin
 console, DNS page) before you put the address on Devpost, not after.
 
