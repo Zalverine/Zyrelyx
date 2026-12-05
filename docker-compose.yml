@@ -1,5 +1,6 @@
 # Full A11yPilot stack. Scale browser workers with:
 #   docker compose up -d --scale worker=4
+# Model keys go in .env (see .env.example); only the remediation worker receives them.
 services:
   postgres:
     image: postgres:16-alpine
@@ -16,6 +17,10 @@ services:
 
   redis:
     image: redis:7-alpine
+    # Append-only file: queued page jobs survive a Redis restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -27,12 +32,16 @@ services:
       DATABASE_URL: postgresql+psycopg://a11y:a11y@postgres:5432/a11ypilot
       REDIS_URL: redis://redis:6379/0
       ALLOWED_PRIVATE_HOSTS: sample-site
+      WORK_ROOT: /work
+    volumes:
+      - work:/work
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     ports:
       - "8000:8000"
 
+  # Browser workers: one Chromium each, one page at a time.
   worker:
     build: ./backend
     command: celery -A app.celery_app worker --concurrency 1 --loglevel info -n worker@%h
@@ -43,6 +52,30 @@ services:
     shm_size: "512mb"
     mem_limit: 1g
     cpus: 1.0
+
+  # The agent loop (queue "remediate") plus the scheduler for the stale-page reaper.
+  # It installs and builds the project under repair, in a subprocess with an emptied
+  # environment so that code cannot read the keys below.
+  remediator:
+    build: ./backend
+    command: >
+      celery -A app.celery_app worker -Q remediate --concurrency 1 --loglevel info
+      -n remediator@%h -B -s /work/celerybeat-schedule
+    environment:
+      <<: *backend-env
+      SAMPLE_SITE_DIR: /samples/sample-site
+      NPM_CACHE_DIR: /work/_npm-cache
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - work:/work
+      - ./sample-site:/samples/sample-site:ro
+    depends_on:
+      api: { condition: service_started }
+    shm_size: "512mb"
+    mem_limit: 2g
+    cpus: 2.0
 
   frontend:
     build: ./frontend
@@ -57,3 +90,5 @@ services:
 
 volumes:
   pgdata:
+  redisdata:
+  work:

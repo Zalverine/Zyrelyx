@@ -1,6 +1,14 @@
-# Same image serves the API and the browser workers; the command differs.
 # syntax=docker/dockerfile:1
+# One image for the API, the browser workers and the remediation worker; the command differs.
+FROM node:22-bookworm-slim AS node
+
 FROM mcr.microsoft.com/playwright/python:v1.63.0-noble
+
+# Node is needed by the remediation worker to install and build the project under repair.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
@@ -11,7 +19,8 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
-# Run as the unprivileged user that ships with the Playwright image.
+# Workspaces for repositories under repair; owned by the unprivileged user.
+RUN mkdir -p /work && chown pwuser:pwuser /work
 USER pwuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

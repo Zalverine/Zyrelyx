@@ -24,4 +24,6 @@ celery_app.conf.update(
     task_default_queue="pages",
     broker_connection_retry_on_startup=True,
     worker_hijack_root_logger=False,
+    task_routes={"remediate": {"queue": "remediate"}},
+    beat_schedule={"reap-stale-pages": {"task": "reap_stale_pages", "schedule": 30.0}},
 )

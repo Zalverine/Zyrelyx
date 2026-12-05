@@ -1,0 +1,212 @@
+"""Project workspaces: fetch the source, install dependencies, build, serve locally.
+
+Untrusted code runs here (dependency installs and the project's own build), so this
+only happens inside the remediation worker container, which runs as a non-root user,
+has CPU and memory limits and holds no secrets except an optional GitHub token.
+Install scripts are disabled (`npm ci --ignore-scripts`).
+"""
+
+from __future__ import annotations
+
+import functools
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+from dataclasses import dataclass
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+WORK_ROOT = Path(os.getenv("WORK_ROOT", "/tmp/a11ypilot-work"))
+SAMPLE_SITE_DIR = Path(
+    os.getenv("SAMPLE_SITE_DIR", str(Path(__file__).resolve().parents[2] / "sample-site"))
+)
+NPM_CACHE = os.getenv("NPM_CACHE_DIR", str(WORK_ROOT / "_npm-cache"))
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+BUILD_SCRIPT = Path(__file__).parent / "buildtools" / "instrumented-build.mjs"
+
+IGNORED_DIRS = {"node_modules", ".git", "dist", "build", "a11ypilot-dist", ".next", ".cache"}
+SOURCE_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".css", ".scss", ".html", ".vue", ".svelte"}
+
+
+class WorkspaceError(RuntimeError):
+    pass
+
+
+# The project's install and build run its own code. They get an emptied environment, so
+# a malicious repository cannot read the model or GitHub keys this worker holds.
+_SAFE_ENV_KEYS = ("PATH", "HOME", "LANG", "TMPDIR", "NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY",
+                  "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
+
+
+def _clean_env(extra: dict | None = None) -> dict:
+    env = {k: os.environ[k] for k in _SAFE_ENV_KEYS if k in os.environ}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env.setdefault("HOME", str(WORK_ROOT))
+    env["NODE_ENV"] = env.get("NODE_ENV", "production")
+    env["npm_config_update_notifier"] = "false"
+    return {**env, **(extra or {})}
+
+
+def _run(cmd: list[str], cwd: Path, timeout: int = 600, env: dict | None = None) -> str:
+    log.info("run %s in %s", " ".join(cmd), cwd)
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=_clean_env(env),
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout)[-1500:]
+        raise WorkspaceError(f"{' '.join(cmd[:3])} failed: {tail}")
+    return proc.stdout
+
+
+def is_sample(repo_url: str | None) -> bool:
+    return not repo_url or repo_url.strip().lower() in ("sample", "sample-site", "bundled")
+
+
+GIT_URL = re.compile(r"^https://(github\.com|gitlab\.com|bitbucket\.org)/[\w.-]+/[\w.-]+?(\.git)?/?$")
+
+
+@dataclass
+class Workspace:
+    root: Path  # the run's folder
+    pristine: Path  # untouched source, read-only reference
+    label: str
+
+    def source_files(self) -> list[str]:
+        out = []
+        for path in self.pristine.rglob("*"):
+            if any(part in IGNORED_DIRS for part in path.relative_to(self.pristine).parts):
+                continue
+            if path.is_file() and path.suffix in SOURCE_SUFFIXES:
+                out.append(str(path.relative_to(self.pristine)))
+        return sorted(out)
+
+    def read(self, rel: str) -> str:
+        path = (self.pristine / rel).resolve()
+        if not str(path).startswith(str(self.pristine.resolve())):
+            raise WorkspaceError("path escapes the workspace")
+        return path.read_text(errors="replace")
+
+
+def prepare(run_id: str, repo_url: str | None) -> Workspace:
+    """Copy or clone the project into a fresh folder for this run."""
+    root = WORK_ROOT / run_id
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    pristine = root / "src"
+    if is_sample(repo_url):
+        shutil.copytree(
+            SAMPLE_SITE_DIR,
+            pristine,
+            ignore=shutil.ignore_patterns("node_modules", "dist", "a11ypilot-dist"),
+        )
+        label = "bundled sample site"
+    else:
+        url = repo_url.strip()
+        if not GIT_URL.match(url):
+            raise WorkspaceError("repository must be an https URL on github.com, gitlab.com or bitbucket.org")
+        clone_url = url
+        if GITHUB_TOKEN and "github.com" in url:
+            clone_url = url.replace("https://", f"https://x-access-token:{GITHUB_TOKEN}@", 1)
+        _run(["git", "clone", "--depth", "1", clone_url, str(pristine)], cwd=root, timeout=300)
+        shutil.rmtree(pristine / ".git", ignore_errors=True)
+        label = url
+    if not (pristine / "package.json").exists():
+        raise WorkspaceError("no package.json at the repository root; only Vite projects are supported for fixes")
+    return Workspace(root=root, pristine=pristine, label=label)
+
+
+def materialise(ws: Workspace, name: str, files: dict[str, str]) -> Path:
+    """Create a build folder named `name`: the pristine source with `files` overwritten."""
+    dest = ws.root / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(ws.pristine, dest, ignore=shutil.ignore_patterns("node_modules"), symlinks=True)
+    for rel, content in files.items():
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    return dest
+
+
+def install(ws: Workspace) -> None:
+    """Install dependencies once per run into the pristine copy; builds share them."""
+    if (ws.pristine / "node_modules").exists():
+        return
+    lock = ws.pristine / "package-lock.json"
+    cmd = ["npm", "ci" if lock.exists() else "install", "--ignore-scripts", "--no-audit", "--no-fund",
+           "--prefer-offline", "--cache", NPM_CACHE]
+    # devDependencies hold the build tools, so install them despite NODE_ENV=production.
+    _run(cmd + ["--include=dev"], cwd=ws.pristine, timeout=900)
+
+
+def build(ws: Workspace, project: Path, instrument: bool = True) -> tuple[Path, bool]:
+    """Build `project` with the instrumented Vite build. Returns (dist folder, instrumented?)."""
+    nm = project / "node_modules"
+    if not nm.exists():
+        nm.symlink_to(ws.pristine / "node_modules", target_is_directory=True)
+    script = project / "a11ypilot-build.mjs"
+    shutil.copy(BUILD_SCRIPT, script)
+    out = project / "a11ypilot-dist"
+    args = ["node", str(script.name), str(out)] + ([] if instrument else ["--no-instrument"])
+    stdout = _run(args, cwd=project, timeout=300)
+    script.unlink(missing_ok=True)
+    info = {}
+    for line in stdout.splitlines()[::-1]:
+        if line.startswith("{"):
+            info = json.loads(line)
+            break
+    return out, bool(info.get("instrumented"))
+
+
+class _SpaHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):  # keep worker logs quiet
+        pass
+
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if not os.path.exists(path) or (os.path.isdir(path) and not os.path.exists(os.path.join(path, "index.html"))):
+            self.path = "/index.html"
+        return super().send_head()
+
+
+class StaticServer:
+    """Serves a built single-page app on 127.0.0.1 with index.html fallback."""
+
+    def __init__(self, directory: Path):
+        handler = functools.partial(_SpaHandler, directory=str(directory))
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def content_hash(files: dict[str, str]) -> str:
+    h = hashlib.sha256()
+    for k in sorted(files):
+        h.update(k.encode())
+        h.update(files[k].encode())
+    return h.hexdigest()[:16]

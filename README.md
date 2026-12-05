@@ -14,8 +14,12 @@ before anything is proposed as a pull request.
 | Discover: distributed crawl, axe-core scan, interaction-dependent issues | Working |
 | Live dashboard with measured crawl metrics | Working |
 | Worker failure recovery (late acks, job reclaim) | Working |
-| Understand: root-cause clustering | Next |
-| Plan, execute, verify: agents, patches, re-scan, pull request | Next |
+| Source mapping: every finding traced to a file and line | Working |
+| Understand: root-cause clustering (design tokens, components, page shells) | Working |
+| Plan and execute: computed fixes plus model patches, in three tiers | Working |
+| Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
+| Patch download (`git apply`) | Working |
+| Pull request with one commit per root cause, measured scaling benchmark | Next |
 
 ## Architecture (current)
 
@@ -46,6 +50,35 @@ React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findin
   issues only found after interaction, and items axe could not decide (needs human
   review). Automated checks cover part of WCAG, so the app never claims full conformance.
 
+## The agent loop
+
+After a scan, **Find root causes and fix** starts a remediation run on the `remediate` queue.
+Four agents run as stages of one persisted state machine; the dashboard follows each stage.
+
+| Agent | What it does | Model calls |
+|---|---|---|
+| Analysis | Builds the project with a Vite plugin that tags every DOM element in JSX with `data-a11y-src="file:line:col"`, serves that build locally and re-scans every page. Each finding now carries its exact source line and the chain of ancestor lines. Items axe cannot decide go to a human-review list. | none |
+| Root cause | Groups findings by what has to change: contrast failures by the CSS custom property that produces the colour, landmark failures by the outermost wrapper, everything else by source file. 670 violations on the sample site become 22 root causes. | none |
+| Remediation | Computes what maths can solve: a new token colour that keeps the hue and meets the required ratio against every background it is used on, the page language. For the rest, one model call per source file covers every root cause in it (so edits to one file never conflict), with screenshots of failing images for vision. Edits are exact find/replace pairs that must match once. | one per file |
+| Verification | Applies every proposed patch, rebuilds, re-scans every page and compares element by element (source location, plus colours for contrast). Patches that fix nothing are rejected; when new failures appear, the patch most likely responsible (same file, or a token whose new colour is involved) is dropped and the build is retried, up to 5 rounds. | none |
+
+**Tiers.** *Safe* patches (computed and verified) apply automatically. *Approve* patches
+(verified, but they write words people will hear or change structure: labels, alt text,
+landmarks) wait for a click. *Human* items have no verified patch; the card explains why
+and what to do, and asks a question when the model could not tell an image's purpose.
+
+**Models.** Free tiers only. Gemini (`gemini-3.5-flash`, then `gemini-3.1-flash-lite`,
+then `gemini-2.5-flash`, each with its own quota) with JSON output and image input, then
+Groq, then OpenRouter, using whichever keys are set. Every response is cached by a hash
+of the prompt, calls are paced per provider, and every call is logged to `llm_calls`.
+Without any key the loop still runs: computed fixes are applied and verified, and the
+rest are listed for a person.
+
+**Untrusted code.** Installing and building the project under repair runs its code. That
+happens only in the remediation worker, as a non-root user with CPU and memory limits,
+with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
+model and GitHub keys are not visible to it.
+
 ## Run it
 
 Requires Docker.
@@ -57,6 +90,9 @@ docker compose up -d --build --scale worker=4
 - Dashboard: http://localhost:8080
 - API docs: http://localhost:8000/docs
 - Broken sample site: http://localhost:4173 (scan it as `http://sample-site:4173/`)
+
+To let the agents write patches with a model, copy `.env.example` to `.env` and add a
+free Gemini key from https://aistudio.google.com/apikey, then restart the stack.
 
 Change the number of browser workers at any time:
 
@@ -76,10 +112,22 @@ missing `lang` attribute, no `main` landmark, skipped heading levels, and an FAQ
 hidden answer contains an unlabelled image that only appears after interaction.
 Every issue is marked with a `KNOWN ISSUE` comment. Do not copy its patterns.
 
+## Tests
+
+```bash
+cd backend
+pytest                    # unit tests: contrast maths, clustering, edits, comparison
+pytest -m integration     # full agent loop on the sample site with a scripted model
+```
+
+The integration test needs Postgres, Node and Chromium. Its scripted model returns fixed
+edits, including one deliberately harmful patch, and checks that the good patches verify
+and the harmful one is rejected. It tests the loop, not model quality.
+
 ## Repository layout
 
 ```
-backend/       FastAPI API, Celery tasks, Playwright + axe scanner
+backend/       FastAPI API, Celery tasks, Playwright + axe scanner, agents
 frontend/      React + Tailwind dashboard
 sample-site/   Deliberately inaccessible demo shop
 ```
