@@ -167,3 +167,24 @@ def test_fingerprint_ignores_attributes_a_fix_adds():
 
     assert fingerprint(html_finding("<html>")) == fingerprint(html_finding('<html lang="en">'))
     assert fingerprint(html_finding("<html>")) != fingerprint(html_finding('<html class="dark">'))
+
+
+def test_build_error_rejects_the_patches_that_edit_the_named_file():
+    from types import SimpleNamespace
+
+    from app.agents import build_culprit
+    from app.workspace import WorkspaceError
+
+    # Real output from a model patch that opened <label> without closing it.
+    out = ("x Build failed in 243ms\n"
+           "[a11ypilot-source-tags] /work/r1/verify-2/src/pages/Contact.jsx: Expected corresponding JSX "
+           "closing tag for <label>. (17:6)\n"
+           "file: /work/r1/verify-2/src/pages/Contact.jsx:17:6\n"
+           "  watchFiles: [\n    '/work/r1/verify-2/src/App.jsx',\n")
+    exc = WorkspaceError("node a11ypilot-build.mjs failed: tail", out)
+    contact = SimpleNamespace(id=1, edits=[{"file": "src/pages/Contact.jsx", "find": "<select>", "replace": "<label>Subject<select>"}])
+    app = SimpleNamespace(id=2, edits=[{"file": "src/App.jsx", "find": "a", "replace": "b"}])
+    broken, why = build_culprit(exc, 2, [contact, app])
+    assert broken == {1}
+    assert why.startswith("src/pages/Contact.jsx: Expected corresponding JSX closing tag")
+    assert build_culprit(WorkspaceError("x", "no file named"), 2, [contact, app]) == (set(), "")
