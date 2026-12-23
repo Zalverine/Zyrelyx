@@ -862,6 +862,18 @@ def run_remediation(run_id: str) -> None:
     verify(run, ws, sources, paths, baseline, rc_findings)
 
 
+def build_culprit(exc: Exception, round_no: int, active: list[RootCause]) -> tuple[set[int], str]:
+    """Find the patches behind a failed verification build: those that edit the file the build error names."""
+    out = getattr(exc, "output", "") or str(exc)
+    named = re.findall(rf"verify-{round_no}/(\S+?\.(?:jsx|tsx|js|ts|css|html))(?::(\d+):\d+|: ([^\n]+))?", out)
+    for path, line, msg in sorted(named, key=lambda m: not (m[1] or m[2])):
+        broken = {rc.id for rc in active if any(e.get("file") == path for e in (rc.edits or []))}
+        if broken:
+            detail = (msg or "").strip() or (f"line {line}" if line else "build error")
+            return broken, f"{path}: {detail[:160]}"
+    return set(), ""
+
+
 def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
     with session_scope() as s:
         candidates = s.scalars(select(RootCause).where(RootCause.run_id == run.id, RootCause.status == "proposed")
@@ -874,6 +886,7 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
     rejected: dict[int, str] = {}
     active = list(candidates)
     after, meta, new, per_rc = [], {}, [], {}
+    built = False
     for round_no in range(1, 6):
         files, skipped = overlay(active, sources)
         for rc_id in skipped:
@@ -882,7 +895,23 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
         if not active:
             break
         run.event("verifying", f"Round {round_no}: rebuilding with {len(active)} patches and re-scanning {len(paths)} pages")
-        after, meta = scan_build(ws, f"verify-{round_no}", files, paths)
+        try:
+            after, meta = scan_build(ws, f"verify-{round_no}", files, paths)
+            built = True
+        except workspace.WorkspaceError as exc:
+            broken, why = build_culprit(exc, round_no, active)
+            if not broken:
+                raise
+            for rc in active:
+                if rc.id in broken:
+                    rejected[rc.id] = f"the patched file no longer builds: {why}"
+            active = [rc for rc in active if rc.id not in broken]
+            run.event("verifying", f"Rejected {len(broken)} patch{'es' if len(broken) != 1 else ''} that broke the build "
+                                   f"({why}); trying again without {'them' if len(broken) != 1 else 'it'}")
+            after, new, per_rc, built = [], [], {}, False
+            if not active:
+                break
+            continue
         per_rc, new = compare(baseline, after, {rc.id: rc_findings[rc.id] for rc in active})
         if not new:
             break
@@ -897,6 +926,10 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
         if not active:
             break
 
+    if active and not built:
+        for rc in active:
+            rejected[rc.id] = "it could not be verified: the build kept failing within 5 rounds"
+        active = []
     base_v = sum(1 for f in baseline if f.kind == "violation")
     after_v = sum(1 for f in after if f.kind == "violation") if active else base_v
     with session_scope() as s:

@@ -36,7 +36,9 @@ SOURCE_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".css", ".scss", ".html", ".vue
 
 
 class WorkspaceError(RuntimeError):
-    pass
+    def __init__(self, msg: str, output: str = ""):
+        super().__init__(msg)
+        self.output = output  # full stderr and stdout, for callers that need more than the tail
 
 
 # The project's install and build run its own code. They get an emptied environment, so
@@ -66,7 +68,7 @@ def _run(cmd: list[str], cwd: Path, timeout: int = 600, env: dict | None = None)
     )
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout)[-1500:]
-        raise WorkspaceError(f"{' '.join(cmd[:3])} failed: {tail}")
+        raise WorkspaceError(f"{' '.join(cmd[:3])} failed: {tail}", (proc.stderr or "") + (proc.stdout or ""))
     return proc.stdout
 
 
