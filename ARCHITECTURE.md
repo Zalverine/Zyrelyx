@@ -337,7 +337,7 @@ patches were kept.
 
 ## 8. Security and guardrails
 
-- **Requests to internal networks.** The scan URL and every request a page makes are checked.
+- **Requests to internal networks.** The scan URL and the requests a page starts are checked.
   Hosts that resolve to private, loopback, link-local, reserved or multicast addresses are
   refused unless they are on an allow-list.
 - **Isolation.** Containers for the workers run as a non-root user with memory and CPU limits.

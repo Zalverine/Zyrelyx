@@ -63,7 +63,7 @@ React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findin
   double counted. Failing pages are retried up to 3 times with backoff.
 - **Measured metrics only.** Throughput, page latency, queue wait, retries and per-worker
   counts are computed from recorded timestamps in Postgres.
-- **Untrusted input.** Scan URLs and every request the page makes are checked: hosts
+- **Untrusted input.** Scan URLs and the requests a page starts are checked: hosts
   that resolve to private, loopback, link-local or reserved addresses are blocked unless
   listed in `ALLOWED_PRIVATE_HOSTS` (the bundled sample site). Workers run as a non-root
   user with memory and CPU limits.
