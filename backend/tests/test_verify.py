@@ -28,6 +28,26 @@ def test_renaming_wrapping_and_adding_is_not_damage():
     assert damage({"/": OK}, {"/": Render(140, 5, 12, 0), "/new": OK}) == {}
 
 
+def _at(loc):
+    return F("/", "region", "violation", "initial", "moderate", "h", ["p"], "<p>", None, {"src": loc, "src_chain": [loc]})
+
+
+def test_failures_moved_by_a_patch_are_neither_fixed_nor_new():
+    before = "<div>\n  <a><svg/></a> <b/>\n  <p>one</p>\n</div>\n"
+    after = '<footer>\n  <a\n    aria-label="Cart"><svg/></a> <b/>\n  <p>one</p>\n</footer>\n'
+    baseline = [_at("F.jsx:1:1"), _at("F.jsx:2:17"), _at("F.jsx:3:3"), _at("G.jsx:3:3")]
+    moved = [_at("F.jsx:1:1"), _at("F.jsx:3:34"), _at("F.jsx:4:3"), _at("G.jsx:3:3")]
+    found = agents.to_original_positions(moved, {"F.jsx": before, "G.jsx": "x"}, {"F.jsx": after})
+    assert [f.data["src"] for f in found] == [f.data["src"] for f in baseline]
+    per_rc, new = agents.compare(baseline, found, {1: baseline})
+    assert new == [] and per_rc[1] == {"before": 4, "after": 4}
+
+
+def test_code_a_patch_wrote_never_takes_an_old_position():
+    found = agents.to_original_positions([_at("F.jsx:2:1")], {"F.jsx": "<a/>\n<b/>\n"}, {"F.jsx": "<a/>\n<p>new</p>\n<b/>\n"})
+    assert found[0].data["src"] == "F.jsx:+2:1"
+
+
 @pytest.fixture()
 def page_model(monkeypatch):
     """Root cause i fixes failure "f<i>" by replacing "<i>" in the source, unless told to misbehave."""
@@ -53,6 +73,8 @@ def page_model(monkeypatch):
             text = files.get("a.jsx", self.source)
             on = {i for i in range(self.n) if f"fixed{i};" in text}
             does = Counter(self.behaviour.get(i) for i in on)
+            if does["syntax error"]:
+                raise WorkspaceError("build failed", f"/work/r/{name}/a.jsx: Expected corresponding JSX closing tag. (3:1)")
             if does["no build"]:
                 raise WorkspaceError("build failed", "a message that names no file")
             found = [self.finding(f"f{i}") for i in range(self.n) if i not in on or self.behaviour.get(i) == "useless"]
@@ -106,6 +128,12 @@ def test_several_bad_patches_of_every_kind(page_model):
     assert "new failures" in reasons[3] and "did not remove" in reasons[4] and "no longer builds" in reasons[6]
     # The reported count is a scan of exactly the accepted patches.
     assert (stats["violations_after"], stats["patches_rejected"]) == (4, 4)
+
+
+def test_one_broken_patch_does_not_take_down_its_files_other_patches(page_model):
+    status, reasons, _ = page_model.verify(5, _2="syntax error")
+    assert status == ["verified", "verified", "rejected", "verified", "verified"]
+    assert "closing tag" in reasons[2]
 
 
 def test_all_bad_patches_leave_the_count_alone(page_model):

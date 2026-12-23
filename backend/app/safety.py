@@ -36,6 +36,11 @@ def is_public_ip(value: str) -> bool:
             inner = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
         if inner is not None:
             return is_public_ip(str(inner))
+        if ip.is_site_local:  # fec0::/10: deprecated, still private
+            return False
+    # Azure serves machine metadata and credentials to its VMs on this otherwise public address.
+    if str(ip) == "168.63.129.16":
+        return False
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 

@@ -101,6 +101,18 @@ class Finding(Base):
     data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+class Owner(Base):
+    """Which visitor started a scan or a fix run, on the public demo.
+
+    A separate table, because create_all adds tables to an existing database but not columns.
+    """
+
+    __tablename__ = "owners"
+
+    item_id: Mapped[str] = mapped_column(String(32), primary_key=True)  # scan or run id
+    visitor: Mapped[str] = mapped_column(String(64))  # SHA-256 of the browser's random visitor id
+
+
 class RemediationRun(Base):
     """One pass of the agent loop over a finished scan."""
 

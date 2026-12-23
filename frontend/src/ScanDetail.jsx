@@ -72,7 +72,7 @@ function ScanHeader({ scan, onCancel }) {
             {scan.created_at && <span>Started {new Date(scan.created_at).toLocaleString()}</span>}
           </p>
         </div>
-        {active && (
+        {active && scan.can_change && (
           <button onClick={onCancel}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
             Cancel scan

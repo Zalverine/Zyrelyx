@@ -124,7 +124,8 @@ def test_queue_down_leaves_nothing_behind(client, monkeypatch):
     assert client.get(f"/api/scans/{scan_id}/remediations").json() == []
 
 
-def test_failed_scan_says_why_and_cancel_ends_its_pages(client):
+def test_failed_scan_says_why_and_cancel_ends_its_pages(client, monkeypatch):
+    from app import main
     from app.db import Page, Scan, session_scope
 
     with session_scope() as s:
@@ -136,6 +137,7 @@ def test_failed_scan_says_why_and_cancel_ends_its_pages(client):
         s.flush()
         ids = failed.id, running.id
     assert client.get(f"/api/scans/{ids[0]}").json()["error"] == "the site answered with HTTP 403"
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)
     assert client.post(f"/api/scans/{ids[1]}/cancel").json()["finished_at"]
     pages = client.get(f"/api/scans/{ids[1]}").json()["pages"]
     assert [p["status"] for p in pages] == ["cancelled", "done"]
@@ -146,3 +148,33 @@ def test_health_reports_the_ai_state(client, monkeypatch):
 
     monkeypatch.setattr(llm, "_PROVIDERS", [])
     assert client.get("/api/health").json()["ai"] == {"state": "no_key", "providers": []}
+
+
+def test_visitors_cannot_change_each_others_work(client, monkeypatch):
+    from app import main
+    from app.db import RemediationRun, RootCause, session_scope
+
+    me, other = {"X-Visitor": "a" * 32}, {"X-Visitor": "b" * 32}
+    monkeypatch.setattr(main, "MAX_ACTIVE_SCANS", 0)
+    scan_id = client.post("/api/scans", json={"url": "http://sample-site:4173/"}, headers=me).json()["id"]
+    for stranger in (other, {}):
+        assert client.get(f"/api/scans/{scan_id}", headers=stranger).json()["can_change"] is False
+        assert client.post(f"/api/scans/{scan_id}/cancel", headers=stranger).status_code == 403
+    assert client.get(f"/api/scans/{scan_id}", headers=me).json()["can_change"] is True
+    assert client.post(f"/api/scans/{scan_id}/cancel", headers=me).json()["status"] == "cancelled"
+
+    # Whoever starts a fix run decides on its patches, also on someone else's scan.
+    run_id = client.post(f"/api/scans/{_done_scan()}/remediations", json={}, headers=me).json()["id"]
+    with session_scope() as s:
+        rc = RootCause(run_id=run_id, key="k", family="other", title="t", tier="approve", status="verified")
+        s.add(rc)
+        s.get(RemediationRun, run_id).stage = "done"
+        s.flush()
+        rc_id = rc.id
+    decide = f"/api/root-causes/{rc_id}/decision"
+    assert client.post(decide, json={"decision": "approved"}, headers=other).status_code == 403
+    assert client.post(decide, json={"decision": "approved"}, headers=me).json()["decision"] == "approved"
+    assert client.get(f"/api/remediations/{run_id}", headers=other).json()["can_change"] is False
+
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)  # your own installation has no such limit
+    assert client.post(decide, json={"decision": "reset"}).status_code == 200

@@ -190,7 +190,13 @@ function RunView({ id }) {
               <p className="text-xs text-slate-600">{TIER[tier].blurb}</p>
             </div>
           </div>
-          <TierList causes={byTier[tier]} mergedInto={mergedInto} onChange={refresh} />
+          {tier === 'approve' && !run.can_change && (
+            <Notice>
+              Another visitor started this run, so only they can approve or reject its patches.
+              To try it yourself, <a href="#/" className="font-medium underline underline-offset-2">start your own scan</a> or press Run again.
+            </Notice>
+          )}
+          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change} onChange={refresh} />
         </div>
       ))}
 
@@ -211,14 +217,14 @@ function RunView({ id }) {
 }
 
 // Long lists show the first few causes, largest first, with a button for the rest.
-function TierList({ causes, mergedInto, onChange }) {
+function TierList({ causes, mergedInto, canChange, onChange }) {
   const [all, setAll] = useState(false)
   const LIMIT = 5
   const shown = all ? causes : causes.slice(0, LIMIT)
   return (
     <>
       <ul className="space-y-2">
-        {shown.map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} onChange={onChange} />)}
+        {shown.map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} canChange={canChange} onChange={onChange} />)}
       </ul>
       {causes.length > LIMIT && (
         <button onClick={() => setAll(!all)} aria-expanded={all} className={btnSecondary}>
@@ -335,7 +341,7 @@ function BeforeAfter({ v, b, finished }) {
   )
 }
 
-function RootCauseCard({ rc, also = [], onChange }) {
+function RootCauseCard({ rc, also = [], canChange, onChange }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -345,7 +351,7 @@ function RootCauseCard({ rc, also = [], onChange }) {
     try { await api.decide(rc.id, decision); await onChange() } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   const ver = rc.verification || {}
-  const canDecide = rc.tier === 'approve' && ['verified', 'partial'].includes(rc.status)
+  const canDecide = canChange && rc.tier === 'approve' && ['verified', 'partial'].includes(rc.status)
   return (
     <li className="overflow-hidden rounded-xl border border-slate-200">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50">

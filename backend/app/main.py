@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import statistics
 from collections import Counter, defaultdict
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
@@ -18,7 +19,7 @@ from .celery_app import celery_app
 from .config import (
     CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
 )
-from .db import Finding, Page, RemediationRun, RootCause, Scan, init_db, session_scope, utcnow
+from .db import Finding, Owner, Page, RemediationRun, RootCause, Scan, init_db, session_scope, utcnow
 from .safety import UnsafeURL, check_url, origin_of
 from .tasks import remediate_task, scan_page_task
 
@@ -73,6 +74,27 @@ def health() -> dict:
     return {"ok": True, "public_demo": PUBLIC_DEMO, "max_pages": MAX_PAGES_LIMIT, "ai": ai}
 
 
+# The dashboard sends a random id it keeps in the browser. On the public demo it decides who may
+# cancel a scan or approve a patch, so visitors can't change each other's work. It is not a login.
+Visitor = Header(default=None, alias="X-Visitor", max_length=100)
+
+
+def _visitor_hash(visitor: str) -> str:
+    return hashlib.sha256(visitor.encode()).hexdigest()
+
+
+def _claim(s, item_id: str, visitor: str | None) -> None:
+    if visitor and len(visitor) >= 16:
+        s.add(Owner(item_id=item_id, visitor=_visitor_hash(visitor)))
+
+
+def _can_change(s, item_id: str, visitor: str | None) -> bool:
+    if not PUBLIC_DEMO:
+        return True
+    owner = s.get(Owner, item_id)
+    return bool(owner and visitor and owner.visitor == _visitor_hash(visitor))
+
+
 def _one_at_a_time(s, name: str) -> None:
     """Hold a lock until this transaction ends, so two requests can't both pass a limit check."""
     s.execute(select(func.pg_advisory_xact_lock(func.hashtext(name))))
@@ -92,7 +114,7 @@ def _is_sample_scan(scan: Scan) -> bool:
 
 
 @app.post("/api/scans", status_code=201)
-def create_scan(body: ScanIn) -> dict:
+def create_scan(body: ScanIn, visitor: str | None = Visitor) -> dict:
     from . import workspace
 
     try:
@@ -124,6 +146,7 @@ def create_scan(body: ScanIn) -> dict:
         s.add(page)
         s.flush()
         page_id, summary = page.id, _scan_summary(scan)
+        _claim(s, scan.id, visitor)
     try:
         _enqueue(scan_page_task, page_id)
     except HTTPException:
@@ -192,7 +215,7 @@ def _metrics(scan: Scan, pages: list[Page]) -> dict:
 
 
 @app.get("/api/scans/{scan_id}")
-def get_scan(scan_id: str) -> dict:
+def get_scan(scan_id: str, visitor: str | None = Visitor) -> dict:
     with session_scope() as s:
         scan = s.get(Scan, scan_id)
         if scan is None:
@@ -215,6 +238,7 @@ def get_scan(scan_id: str) -> dict:
             # Why a scan failed: the first page's error, since nothing else was reached.
             "error": next((p.error for p in pages if p.error), None) if scan.status == "failed" else None,
             "is_sample": _is_sample_scan(scan),
+            "can_change": _can_change(s, scan_id, visitor),
             "metrics": _metrics(scan, pages),
             "findings": {
                 "violations": by_kind["violation"],
@@ -286,11 +310,13 @@ def get_findings(scan_id: str) -> list[dict]:
 
 
 @app.post("/api/scans/{scan_id}/cancel")
-def cancel_scan(scan_id: str) -> dict:
+def cancel_scan(scan_id: str, visitor: str | None = Visitor) -> dict:
     with session_scope() as s:
         scan = s.get(Scan, scan_id)
         if scan is None:
             raise HTTPException(404, "scan not found")
+        if not _can_change(s, scan_id, visitor):
+            raise HTTPException(403, "Only the visitor who started this scan can cancel it.")
         if scan.status in ("queued", "crawling"):
             scan.status = "cancelled"
             scan.finished_at = utcnow()
@@ -358,7 +384,7 @@ def _run_out(run: RemediationRun, with_causes: bool = True) -> dict:
 
 
 @app.post("/api/scans/{scan_id}/remediations", status_code=201)
-def start_remediation(scan_id: str, body: RemediationIn) -> dict:
+def start_remediation(scan_id: str, body: RemediationIn, visitor: str | None = Visitor) -> dict:
     from . import workspace
 
     with session_scope() as s:
@@ -397,6 +423,7 @@ def start_remediation(scan_id: str, body: RemediationIn) -> dict:
         s.add(run)
         s.flush()
         out = _run_out(run, with_causes=False)
+        _claim(s, run.id, visitor)
     try:
         _enqueue(remediate_task, out["id"])
     except HTTPException:
@@ -416,12 +443,12 @@ def list_remediations(scan_id: str) -> list[dict]:
 
 
 @app.get("/api/remediations/{run_id}")
-def get_remediation(run_id: str) -> dict:
+def get_remediation(run_id: str, visitor: str | None = Visitor) -> dict:
     with session_scope() as s:
         run = s.get(RemediationRun, run_id)
         if run is None:
             raise HTTPException(404, "run not found")
-        return _run_out(run)
+        return {**_run_out(run), "can_change": _can_change(s, run_id, visitor)}
 
 
 class DecisionIn(BaseModel):
@@ -429,11 +456,13 @@ class DecisionIn(BaseModel):
 
 
 @app.post("/api/root-causes/{rc_id}/decision")
-def decide(rc_id: int, body: DecisionIn) -> dict:
+def decide(rc_id: int, body: DecisionIn, visitor: str | None = Visitor) -> dict:
     with session_scope() as s:
         rc = s.get(RootCause, rc_id)
         if rc is None:
             raise HTTPException(404, "root cause not found")
+        if not _can_change(s, rc.run_id, visitor):
+            raise HTTPException(403, "Only the visitor who started this fix run can approve or reject its patches.")
         if body.decision == "approved" and rc.status not in ("verified", "partial"):
             raise HTTPException(409, "only verified patches can be approved")
         rc.decision = None if body.decision == "reset" else body.decision

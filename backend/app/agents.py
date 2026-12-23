@@ -703,6 +703,55 @@ def compare(baseline: list[F], after: list[F], rc_findings: dict[int, list[F]]) 
 # ---------------------------------------------------------------- the loop
 
 
+def _origin_map(before: str, after: str):
+    """Translate a position in the patched text to the same code's position in the original.
+
+    Source tags are line and column numbers, so a patch that adds a line moves every element
+    below it. Compared as they are, an untouched failure would look both fixed (its old place is
+    empty) and new (its new place was not known).
+    """
+    old, new = before.splitlines(), after.splitlines()
+    blocks = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+
+    def translate(line: int, col: int) -> tuple[int, int] | None:
+        for tag, i1, i2, j1, j2 in blocks:
+            if j1 <= line - 1 < j2:
+                if tag == "equal":
+                    return i1 + (line - 1 - j1) + 1, col
+                was, now = "\n".join(old[i1:i2]), "\n".join(new[j1:j2])
+                at = sum(len(x) + 1 for x in new[j1:line - 1]) + col - 1
+                for a, b, size in difflib.SequenceMatcher(None, was, now, autojunk=False).get_matching_blocks():
+                    if b <= at < b + size:
+                        text = was[: a + at - b]
+                        return i1 + text.count("\n") + 1, len(text) - (text.rfind("\n") + 1) + 1
+        return None
+
+    return translate
+
+
+def to_original_positions(found: list[F], sources: dict[str, str], files: dict[str, str]) -> list[F]:
+    """Rewrite source tags of a patched build to the positions the baseline used."""
+    maps = {name: _origin_map(sources[name], text) for name, text in files.items()}
+    known: dict[str, str] = {}
+
+    def original(loc: str | None) -> str | None:
+        name = _file_of(loc)
+        if name not in maps:
+            return loc
+        if loc not in known:
+            line, col = loc.rsplit(":", 2)[1:]
+            place = maps[name](int(line), int(col))
+            # Code the patch wrote has no old position; "+" keeps it apart from every one that does.
+            known[loc] = f"{name}:{place[0]}:{place[1]}" if place else f"{name}:+{line}:{col}"
+        return known[loc]
+
+    for f in found:
+        if f.data.get("src") or f.data.get("src_chain"):
+            f.data = {**f.data, "src": original(f.data.get("src")),
+                      "src_chain": [original(x) for x in f.data.get("src_chain") or []]}
+    return found
+
+
 def attribute(new: list[F], active: list[RootCause]) -> Counter:
     """The patches that may have caused the new failures: for each failure, first those that
     edited a file on the element's source chain, otherwise contrast tokens whose new value is
@@ -989,9 +1038,9 @@ def build_culprit(exc: Exception, round_no: int, active: list[RootCause]) -> tup
 VERIFY_BUDGET_S = float(os.getenv("VERIFY_BUDGET_S", "600"))
 
 
-def find_breaker(ws, name: str, sources: dict[str, str], active: list[RootCause], page: str,
+def find_breaker(ws, name: str, sources: dict[str, str], active: list[RootCause], page: str | None,
                  broken) -> RootCause | None:
-    """Find the patch that breaks a page by binary search over how many patches are applied.
+    """Find the patch that breaks a page (or, without one, the build) by binary search over how many patches are applied.
 
     broken(findings, rendered) judges one scan of that page. Patches are added in the order they
     were written, because a later one can build on an earlier one.
@@ -999,7 +1048,8 @@ def find_breaker(ws, name: str, sources: dict[str, str], active: list[RootCause]
     def breaks(n: int) -> bool:
         files, _ = overlay(active[:n], sources)
         try:
-            found, _, rendered = scan_build(ws, name, files, [page])
+            found, _, rendered = scan_build(ws, name, files, [page] if page else [])
+            found = to_original_positions(found, sources, files)
         except workspace.WorkspaceError:
             return True  # does not even build
         return broken(found, rendered)
@@ -1031,7 +1081,8 @@ def verify(run: Run, ws, sources, paths, baseline, rendered, rc_findings) -> Non
     clean = False  # the last scan covers exactly the patches in `active`
     unstable: set[tuple] = set()  # differences that also appear without any patch
     round_no = 0
-    deadline = time.monotonic() + VERIFY_BUDGET_S
+    # Leave room before the task's own time limit, which would lose the whole run.
+    deadline = min(time.monotonic() + VERIFY_BUDGET_S, run.t0 + 1500)
 
     def reject(rc: RootCause, why: str) -> None:
         nonlocal active
@@ -1048,14 +1099,21 @@ def verify(run: Run, ws, sources, paths, baseline, rendered, rc_findings) -> Non
         run.event("verifying", f"Round {round_no}: rebuilding with {len(active)} patches and re-scanning {len(paths)} pages")
         try:
             after, meta, now = scan_build(ws, f"verify-{round_no}", files, paths)
+            after = to_original_positions(after, sources, files)
         except workspace.WorkspaceError as exc:
             broken, why = build_culprit(exc, round_no, active)
             if not broken:
                 # The error names no patched file (a bundler message, say): search for the patch.
-                culprit = find_breaker(ws, "search", sources, active, paths[0], lambda _f, _r: False)
+                culprit = find_breaker(ws, "search", sources, active, None, lambda _f, _r: False)
                 if culprit is None:
                     raise
                 broken, why = {culprit.id}, "the bundler reported an error"
+            elif len(broken) > 1:
+                # Several patches edit that file; only one need go.
+                culprit = find_breaker(ws, "search", sources, [rc for rc in active if rc.id in broken], None,
+                                       lambda _f, _r: False)
+                if culprit is not None:
+                    broken = {culprit.id}
             for rc in [rc for rc in active if rc.id in broken]:
                 reject(rc, f"the patched file no longer builds: {why}")
             run.event("verifying", f"Rejected {len(broken)} patch{'es' if len(broken) != 1 else ''} that broke the build "

@@ -21,6 +21,9 @@ from app import safety
     ("::ffff:8.8.8.8", True),
     ("64:ff9b::7f00:1", False),
     ("2002:7f00:1::", False),
+    ("fec0::1", False),
+    ("::127.0.0.1", False),
+    ("168.63.129.16", False),  # Azure's metadata address
 ])
 def test_only_public_addresses_count_as_public(address, public):
     assert safety.is_public_ip(address) is public
@@ -47,6 +50,28 @@ def test_a_host_with_any_private_address_is_refused(monkeypatch):
     monkeypatch.setattr(safety.socket, "getaddrinfo", lambda *a, **k: answers)
     with pytest.raises(safety.UnsafeURL):
         safety.resolve_public("mixed.example")
+
+
+def test_the_proxy_connects_only_to_an_address_it_checked(monkeypatch):
+    """DNS rebinding: a name that is public when checked and private a moment later."""
+    import asyncio
+
+    from app import netguard
+
+    answers = iter(["8.8.8.8", "10.0.0.5"])
+    monkeypatch.setattr(safety.socket, "getaddrinfo", lambda h, p, **k: [(2, 1, 6, "", (next(answers), p))])
+    connected = []
+
+    async def connect(host, port):
+        connected.append(host)
+
+    monkeypatch.setattr(netguard.asyncio, "open_connection", connect)
+    guard = netguard.NetGuard.__new__(netguard.NetGuard)
+    guard.extra_hosts = ()
+    asyncio.run(guard._connect("rebind.example", 80))
+    with pytest.raises(safety.UnsafeURL):
+        asyncio.run(guard._connect("rebind.example", 80))
+    assert connected == ["8.8.8.8"]  # the address, never the name again
 
 
 def test_broken_and_oversized_links_are_skipped():

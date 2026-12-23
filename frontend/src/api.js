@@ -12,10 +12,23 @@ function explain(status, detail) {
   return `The server answered with an error (${status}).`
 }
 
+// A random id for this browser. The public demo lets only the visitor who started a scan or fix
+// run change it; without storage (some private modes) the id lasts until the page is closed.
+const visitor = (() => {
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  try {
+    const known = localStorage.getItem('a11ypilot-visitor')
+    if (!known) localStorage.setItem('a11ypilot-visitor', fresh)
+    return known || fresh
+  } catch {
+    return fresh
+  }
+})()
+
 async function request(path, options = {}) {
   let res
   try {
-    res = await fetch(`${BASE}${path}`, { headers: { 'content-type': 'application/json' }, ...options })
+    res = await fetch(`${BASE}${path}`, { headers: { 'content-type': 'application/json', 'x-visitor': visitor }, ...options })
   } catch {
     throw new Error('The server cannot be reached. Check your connection and try again.')
   }

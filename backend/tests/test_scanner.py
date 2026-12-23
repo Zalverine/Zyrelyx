@@ -6,6 +6,7 @@ service that no page may reach.
 
 import os
 import signal
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -39,6 +40,10 @@ def site():
     from app import netguard, safety
 
     internal = _serve("127.0.0.2", Internal)
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.2", 0))
+    udp_address = "127.0.0.2:%d" % udp.getsockname()[1]
+    threading.Thread(target=lambda: [hits.append(f"udp {udp.recv(2000)[:8]}") for _ in iter(int, 1)], daemon=True).start()
     secret = f"127.0.0.2:{internal.server_port}"
     pages = {
         "/ok": (200, {}, HEAD + "<main><h1>ok</h1></main>"),
@@ -50,6 +55,11 @@ def site():
         "/websocket": (200, {}, HEAD + f"<script>new WebSocket('ws://{secret}/ws')</script>"),
         "/worker": (200, {}, HEAD + "<script>new Worker('/worker.js')</script>"),
         "/worker.js": (200, {"Content-Type": "text/javascript"}, f"fetch('http://{secret}/worker',{{mode:'no-cors'}})"),
+        "/import": (200, {}, HEAD + "<style>@import url(/redirect);body{background:url(/redirect)}</style>"),
+        "/refresh": (200, {}, HEAD + "<meta http-equiv=refresh content='0;url=/redirect'>"),
+        "/numeric": (200, {}, HEAD + f"<img alt='' src='http://2130706434:{internal.server_port}/n'>"),
+        "/webrtc": (200, {}, HEAD + f"<script>const p=new RTCPeerConnection({{iceServers:[{{urls:'stun:{udp_address}'}}]}});"
+                    "p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o))</script>"),
         "/endless": (200, {}, HEAD + "<script>onload=()=>setTimeout(()=>{for(;;);},50)</script>"),
         "/file": (200, {"Content-Type": "application/zip"}, "zip"),
         "/json": (200, {"Content-Type": "application/json"}, "{}"),
@@ -86,7 +96,8 @@ def site():
     safety.ALLOWED_PRIVATE_HOSTS.update(allowed)
 
 
-@pytest.mark.parametrize("path", ["/redirect", "/redirect-chain", "/image", "/frame", "/script", "/websocket", "/worker"])
+@pytest.mark.parametrize("path", ["/redirect", "/redirect-chain", "/image", "/frame", "/script", "/websocket", "/worker",
+                                  "/import", "/refresh", "/numeric", "/webrtc"])
 def test_no_page_reaches_an_internal_service(site, path):
     from app.scanner import PageError, scan_page
 
