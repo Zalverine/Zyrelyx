@@ -74,7 +74,7 @@ flowchart LR
         F[Remediation<br/>computed fixes, then model]
         V[Verification<br/>rebuild + re-scan + compare]
         A --> C --> F --> V
-        V -->|drop the suspect patch,<br/>up to 5 rounds| V
+        V -->|reject the patch at fault,<br/>until a round is clean| V
     end
     R --> A
     F <-->|JSON, cached| LLM[Model gateway<br/>Gemini → Groq → OpenRouter]
@@ -145,9 +145,9 @@ sequenceDiagram
         M-->>Re: find/replace edits, or a question for a person
     end
     Re->>Ve: patches that apply cleanly
-    loop up to 5 rounds
+    loop until a round is clean
         Ve->>Ve: apply, rebuild, re-scan, compare
-        Ve->>Ve: build broke or new failures? drop the suspect
+        Ve->>Ve: build, page or count worse? reject that patch
     end
     Ve-->>D: before and after per root cause
     D->>D: person approves or rejects
@@ -207,14 +207,19 @@ and that question goes to a person.
 ### 4.4 Verification (no model)
 
 1. Apply all patches to a clean copy, rebuild, and re-scan the same pages.
-2. Compare as multisets keyed by page, rule and source location. Contrast failures also include
-   the two colours, so swapping one failing colour for another is still a failure.
-3. If the build breaks, reject the patches that edit the file named in the build error. If new
-   failures appear, reject the patch most likely to blame: first by the files in the failing
-   element's source chain, then by a token's new colour, then by rule family.
-4. Repeat without the rejected patches, for up to 5 rounds.
-5. Mark each remaining patch `verified` (all its failures gone), `partial` (some gone) or
-   `rejected` (none gone).
+2. If the build breaks, reject the patches that edit the file named in the build error.
+3. Check that every page still shows what it showed. A page that crashes, shrinks, or loses images,
+   links, buttons or fields has no failures to report, and would otherwise look fixed.
+4. Compare failures as multisets keyed by page, rule and source location. Contrast failures also
+   include the two colours, so swapping one failing colour for another is still a failure.
+5. When a page is damaged or gains a failure, find the patch responsible. If the element's source
+   names one patch, that is the one. Otherwise, a binary search over the patches finds it. Reject
+   it and start again.
+6. Reject patches that removed no failure, and scan once more without them.
+
+This repeats until a round is clean, for at most 10 minutes. The reported count is therefore a scan
+of exactly the accepted patches. Each one is `verified` (all its failures gone) or `partial` (some
+gone). If no clean round is reached in time, no patch is accepted.
 
 ### 4.5 Tiers and delivery
 
@@ -313,50 +318,51 @@ reads them to build patch files. Dashboard metrics are computed from the timesta
 | Failure | What happens |
 |---|---|
 | Browser worker killed mid-page | The job was not acknowledged, so Redis gives it to another worker after 40 s. Findings from the lost attempt are deleted first. A reaper also requeues pages left `running` for 90 s |
+| Worker dies after saving a page, before enqueuing its links | The reaper requeues pages that wait 2 minutes while the queue is empty |
+| A page that kills its worker every time | Given up after 3 attempts |
 | The same page delivered twice | A page already `done` is skipped |
-| Page error or 30 s soft timeout | Up to 3 attempts with growing delays, then marked `failed`; the crawl carries on |
-| Chromium crashes | The worker starts a new one on the next job |
+| Page error or timeout | Up to 3 attempts with growing delays, then marked `failed` with a readable reason; the crawl carries on |
+| A page script that never ends, or a Chromium crash | That browser is killed and replaced; the worker carries on |
+| Error pages (403, 404, 500) | Recorded as failed pages, not scored as the site. A scan that read no page is `failed`, not "0 violations" |
 | Database deadlock while saving | The transaction rolls back and is tried up to 3 times |
-| Model busy, slow or out of quota | Next model, then next provider; three passes in all, then the file is listed for a person |
-| Unusable model answer | Invalid JSON tries the next model. An edit whose target is missing or ambiguous is never applied |
-| A patch breaks the build | The patch is rejected and the others are verified without it |
-| A patch adds new failures | The most likely patch is rejected, then rebuild and re-scan |
+| Model busy or slow | Next model, then next provider; three passes in all, then the file is listed for a person |
+| Model key missing or rejected, or today's quota used up | No pointless retries. The dashboard says which it is, and computed fixes still run |
+| Unusable model answer | An answer in the wrong shape goes to the next model and is not cached. An edit whose target is missing or ambiguous is never applied |
+| A patch breaks the build or a page, or adds failures | That patch is rejected and the others are verified without it |
 | Fix run raises an error | The run is marked `failed` with the reason; scan results are untouched |
+| Fix worker restarts mid-run | The run is marked `failed`, so it can be started again |
 
-The last two patch cases both happened in a real Gemini run on Dec 6. One patch left a `<label>`
-unclosed and broke the build, and another added landmark failures. Both were rejected, and 18
-patches were kept.
+In a real Gemini run on Dec 6, one patch left a `<label>` unclosed and broke the build, and another
+added landmark failures. Both were rejected, and 18 patches were kept.
 
-**Known gaps**
-
-- A fix run does not resume. If its worker dies, the run has to be started again.
-- If a worker dies between saving a page and enqueuing the links it found, those pages can stay
-  queued and the scan does not finish.
+**Known gap:** a fix run does not resume where it stopped. It has to be started again, although
+cached model answers are reused.
 
 ---
 
 ## 8. Security and guardrails
 
-- **Requests to internal networks.** The scan URL and the requests a page starts are checked.
-  Hosts that resolve to private, loopback, link-local, reserved or multicast addresses are
-  refused unless they are on an allow-list.
+- **Requests to internal networks.** Chromium has no direct network access. Every connection,
+  including redirects and WebSockets, goes through a small proxy in the worker
+  (`backend/app/netguard.py`). It resolves the name, refuses any address that is not on the public
+  internet, and connects to the address it checked, so a second DNS answer cannot change the
+  target. The bundled shop is on an allow-list.
 - **Isolation.** Containers for the workers run as a non-root user with memory and CPU limits.
   Each page gets a fresh browser context. Browser workers are given no keys.
 - **Code under repair.** Building a project runs its code. This happens only in the fix worker,
-  with install scripts disabled, time limits, and an environment with the keys removed.
+  with install scripts disabled, time limits, and an environment with the keys removed. The worker
+  process also blocks other processes of the same user from reading its environment.
 - **Model output.** The model has no tools and cannot choose files or run commands. Page HTML and
   source code reach it as data, and its edits go through the checks in section 4.
 - **Public demo.** Fixes run only on the bundled shop, pull requests are off, scans are capped at
-  100 pages, and 4 scans can run at once.
+  100 pages, and there are limits of 4 running scans and 3 unfinished fix runs.
 
 **Known limits**
 
-- The build runs as the same user as the fix worker, so hostile build code could still read the
-  worker's keys through `/proc`. Do not repair repositories you do not trust on a worker that
-  holds keys. This is why the public demo accepts only its own shop.
-- The network check resolves a host separately from the browser, so it does not stop DNS
-  rebinding.
-- The API has no user accounts. The demo is open to anyone with the link.
+- The build is not in its own container and can reach Postgres and Redis. Do not repair
+  repositories you do not trust. This is why the public demo accepts only its own shop.
+- The API has no user accounts. Anyone with the demo link can start or cancel scans and approve
+  patches.
 
 ---
 
@@ -365,6 +371,9 @@ patches were kept.
 `scripts/bench.py` measured the crawl on Dec 3, 2026, on one laptop (16 logical CPUs, Docker
 Desktop on WSL2) against the sample shop with 200 products. Each worker had 1 CPU, 1 GiB and one
 page at a time. Each row is the mean of 3 runs after a discarded warm-up.
+
+The crawler has since gained the network guard and page checks, which made a page about 10% slower
+in a side-by-side test (1.46 s against 1.32 s). The benchmark has not been repeated.
 
 | Workers | Pages | Elapsed (s) | Pages/s | Speed-up | Efficiency | Mean page (ms) | p95 page (ms) | Failed | Violations per run |
 |---|---|---|---|---|---|---|---|---|---|

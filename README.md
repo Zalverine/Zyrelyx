@@ -63,10 +63,10 @@ React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findin
   double counted. Failing pages are retried up to 3 times with backoff.
 - **Measured metrics only.** Throughput, page latency, queue wait, retries and per-worker
   counts are computed from recorded timestamps in Postgres.
-- **Untrusted input.** Scan URLs and the requests a page starts are checked: hosts
-  that resolve to private, loopback, link-local or reserved addresses are blocked unless
-  listed in `ALLOWED_PRIVATE_HOSTS` (the bundled sample site). Workers run as a non-root
-  user with memory and CPU limits.
+- **Untrusted input.** The browser has no direct network access. Every connection, including
+  redirects and WebSockets, goes through a proxy in the worker that refuses private and reserved
+  addresses, except hosts in `ALLOWED_PRIVATE_HOSTS` (the bundled sample site). Workers run as a
+  non-root user with memory and CPU limits.
 - **Honest results.** Findings are split into automatically detected violations,
   issues only found after interaction, and items axe could not decide (needs human
   review). Automated checks cover part of WCAG, so the app never claims full conformance.
@@ -81,7 +81,7 @@ Four agents run as stages of one persisted state machine; the dashboard follows 
 | Analysis | Builds the project with a Vite plugin that tags every DOM element in JSX with `data-a11y-src="file:line:col"`, serves that build locally and re-scans every page. Each finding now carries its exact source line and the chain of ancestor lines. Items axe cannot decide go to a human-review list. | none |
 | Root cause | Groups findings by what has to change: contrast failures by the CSS custom property that produces the colour, landmark failures by the outermost wrapper, everything else by source file. 670 violations on the sample site become 22 root causes. | none |
 | Remediation | Computes what maths can solve: a new token colour that keeps the hue and meets the required ratio against every background it is used on, the page language. For the rest, one model call per source file covers every root cause in it (so edits to one file never conflict), with screenshots of failing images for vision. Edits are exact find/replace pairs that must match once. | one per file |
-| Verification | Applies every proposed patch, rebuilds, re-scans every page and compares element by element (source location, plus colours for contrast). Patches that fix nothing are rejected; when new failures appear, the patch most likely responsible (same file, or a token whose new colour is involved) is dropped and the build is retried, up to 5 rounds. | none |
+| Verification | Applies every proposed patch, rebuilds, re-scans every page and compares element by element (source location, plus colours for contrast). It rejects patches that fix nothing, add failures, break the build, or make a page crash or lose content, finding the patch at fault by source or by binary search. It repeats until a round is clean, so the final count covers exactly the accepted patches. | none |
 
 **Tiers.** *Safe* patches (computed and verified) apply automatically. *Approve* patches
 (verified, but they write words people will hear or change structure: labels, alt text,
@@ -109,9 +109,9 @@ the project defines are flagged for the reviewer.
 **Untrusted code.** Installing and building the project under repair runs its code. That
 happens only in the remediation worker, as a non-root user with CPU and memory limits,
 with `npm ci --ignore-scripts`, and in a subprocess whose environment has the model and
-GitHub keys removed. That is not a full sandbox: the build runs as the same user as the worker,
-so hostile code could still reach the worker's keys. Only repair repositories you trust; the
-public demo repairs only its own shop.
+GitHub keys removed; the worker also blocks that code from reading its own environment. It is not
+a full sandbox: the build can still reach Postgres and Redis. Only repair repositories you trust;
+the public demo repairs only its own shop.
 
 ## From patch to pull request
 
@@ -199,6 +199,9 @@ middle of a page. Another worker picked that page up 37.5 s later (late acknowle
 40 s Redis visibility timeout). The crawl finished all 212 pages with none failed, and found the
 same 9,594 violations as the undisturbed runs.
 
+The crawler has since gained extra safety checks, which made a page about 10% slower in a
+side-by-side test (1.46 s against 1.32 s). The benchmark has not been repeated.
+
 Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
 ## Real model runs
@@ -215,6 +218,10 @@ Three fix runs on the sample shop with a free Gemini key, on 15 representative p
 
 The after counts are with every verified patch applied, including those that wait for a person.
 The three computed fixes that apply on their own take 553 to 303, with no model call.
+
+The verifier has become stricter since these runs: it also rejects patches that crash or empty a
+page. The recorded patches of runs 1 and 2 were checked again with it on 12 pages, which took 469
+violations to 2 and 469 to 0, with no page damaged. No new model run has been made with it.
 
 Results vary because the model does. In run 3 the verifier rejected one patch that broke the
 build and one that added landmark failures, and kept the rest.
@@ -237,13 +244,13 @@ and describes it on another. That is why patches that change words wait for a pe
 
 ```bash
 cd backend
-pytest                    # unit tests: contrast maths, clustering, edits, comparison
-pytest -m integration     # full agent loop on the sample site with a scripted model
+pytest                    # fast tests; the ones that need Postgres are skipped without it
+pytest -m integration     # needs Postgres, Node and Chromium
 ```
 
-The integration test needs Postgres, Node and Chromium. Its scripted model returns fixed
-edits, including one deliberately harmful patch, and checks that the good patches verify
-and the harmful one is rejected. It tests the loop, not model quality.
+The integration tests run the agent loop on the sample site and the scanner against hostile and
+broken pages. A scripted model stands in for the real one and includes a deliberately harmful
+patch, which must be rejected while the good ones verify. They test the loop, not model quality.
 
 ## Repository layout
 
