@@ -20,6 +20,9 @@ before anything is proposed as a pull request.
 3. Open a root cause to see its source lines, its diff and the before and after count from the
    re-scan, then download the patch.
 
+On the demo, only the browser that started a scan or fix run can cancel it or approve its patches.
+Start your own scan to try that.
+
 The demo fixes only the bundled shop. If it has no model key set, it applies the computed fixes
 and lists the rest for a person. To run everything yourself, see [Run it](#run-it).
 
@@ -223,9 +226,11 @@ The three computed fixes that apply on their own take 553 to 303, with no model 
 The verifier became stricter before run 4: it now also rejects patches that crash or empty a page. The recorded patches of runs 1 and 2 were checked again with it on 12 pages, which took 469
 violations to 2 and 469 to 0, with no page damaged.
 
-Results vary because the model does. In run 4 it wrote three patches that did not build, two of
-them in the shared header, and one that added landmark failures. All four were rejected, which is
-why more violations remain. In run 3 the verifier rejected one patch that broke the
+Results vary because the model does. In run 4 the build failed twice, on an unclosed `<nav>` in the
+shared header and an unclosed `<label>`. The verifier of that commit rejected every patch to a file
+that did not build, so a second header patch, which only added labels, went too. A fourth patch
+added landmark failures. That is why more violations remain. The verifier now looks for the one
+patch at fault in a file; run 4 has not been repeated with that change. In run 3 the verifier rejected one patch that broke the
 build and one that added landmark failures, and kept the rest.
 
 Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out

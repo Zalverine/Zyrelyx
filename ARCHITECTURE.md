@@ -207,11 +207,14 @@ and that question goes to a person.
 ### 4.4 Verification (no model)
 
 1. Apply all patches to a clean copy, rebuild, and re-scan the same pages.
-2. If the build breaks, reject the patches that edit the file named in the build error.
+2. If the build breaks, find the patch at fault and reject it. The build error usually names the
+   file. If several patches edit that file, or no file is named, a binary search finds the patch.
 3. Check that every page still shows what it showed. A page that crashes, shrinks, or loses images,
    links, buttons or fields has no failures to report, and would otherwise look fixed.
 4. Compare failures as multisets keyed by page, rule and source location. Contrast failures also
-   include the two colours, so swapping one failing colour for another is still a failure.
+   include the two colours, so swapping one failing colour for another is still a failure. Source
+   positions in the patched build are first mapped back to the original code, so a patch that adds a
+   line does not make the failures below it look both fixed and new.
 5. When a page is damaged or gains a failure, find the patch responsible. If the element's source
    names one patch, that is the one. Otherwise, a binary search over the patches finds it. Reject
    it and start again.
@@ -307,7 +310,8 @@ erDiagram
     }
 ```
 
-Two more tables, `llm_cache` and `llm_calls`, belong to the model gateway. Browser workers keep
+Two more tables, `llm_cache` and `llm_calls`, belong to the model gateway. A third, `owners`, records
+which browser started a scan or fix run (section 8). Browser workers keep
 nothing between jobs. The fix worker keeps source copies on a volume shared with the API, which
 reads them to build patch files. Dashboard metrics are computed from the timestamps above.
 
@@ -355,14 +359,16 @@ cached model answers are reused.
 - **Model output.** The model has no tools and cannot choose files or run commands. Page HTML and
   source code reach it as data, and its edits go through the checks in section 4.
 - **Public demo.** Fixes run only on the bundled shop, pull requests are off, scans are capped at
-  100 pages, and there are limits of 4 running scans and 3 unfinished fix runs.
+  100 pages, and there are limits of 4 running scans and 3 unfinished fix runs. Only the browser
+  that started a scan or fix run can cancel it or decide on its patches. The browser keeps a random
+  id and the database stores only its hash.
 
 **Known limits**
 
 - The build is not in its own container and can reach Postgres and Redis. Do not repair
   repositories you do not trust. This is why the public demo accepts only its own shop.
-- The API has no user accounts. Anyone with the demo link can start or cancel scans and approve
-  patches.
+- There are no user accounts. The browser id above is not a login: anyone with the demo link can
+  start scans and read every result, and clearing the browser's storage gives up control of a run.
 
 ---
 
