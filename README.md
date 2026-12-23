@@ -5,7 +5,23 @@ repository. Distributed browser workers find accessibility violations, AI agents
 them into root causes and write code fixes, and a verifier re-scans the patched build
 before anything is proposed as a pull request.
 
-> Built for the Zyrelyx Global AI Hackathon (Dec 1 to 7, 2026).
+> Built for the Zyrelyx Global AI Hackathon (Dec 1 to 31, 2026).
+
+**[Live demo](https://zalver.tailf6df42.ts.net)** · **[Architecture](ARCHITECTURE.md)** ·
+**[Benchmark](bench/RESULTS.md)** · **[Recorded model runs](bench/model-runs)**
+
+![A fix run in the dashboard: 553 violations before, 303 after, using computed fixes only](docs/ui/fix-result.png)
+
+## Try it in two minutes
+
+1. Open the [live demo](https://zalver.tailf6df42.ts.net) and press **Start scan**. The bundled
+   broken shop, BrightCart, is already filled in.
+2. When the scan is done, press **Find root causes and fix** and watch the four agents.
+3. Open a root cause to see its source lines, its diff and the before and after count from the
+   re-scan, then download the patch.
+
+The demo fixes only the bundled shop. If it has no model key set, it applies the computed fixes
+and lists the rest for a person. To run everything yourself, see [Run it](#run-it).
 
 ## Status
 
@@ -19,11 +35,14 @@ before anything is proposed as a pull request.
 | Plan and execute: computed fixes plus model patches, in three tiers | Working |
 | Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
 | Patch download (`git apply`) | Working |
-| Pull request on the source repo, one commit per accepted root cause | Working |
+| Pull request on the source repo, one commit per accepted root cause | Built; tested against a fake GitHub API, off on the demo |
 | Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
-| Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | Working; host being chosen |
+| Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | [Live](https://zalver.tailf6df42.ts.net) |
 
-## Architecture (current)
+## Architecture
+
+The full write-up, with failure handling, security and known limits, is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```
 React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findings)
@@ -89,8 +108,10 @@ the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
 happens only in the remediation worker, as a non-root user with CPU and memory limits,
-with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
-model and GitHub keys are not visible to it.
+with `npm ci --ignore-scripts`, and in a subprocess whose environment has the model and
+GitHub keys removed. That is not a full sandbox: the build runs as the same user as the worker,
+so hostile code could still reach the worker's keys. Only repair repositories you trust; the
+public demo repairs only its own shop.
 
 ## From patch to pull request
 
@@ -175,19 +196,28 @@ sample-site server, Postgres and the laptop's physical cores; we have not isolat
 
 **Worker failure.** With 4 workers, a worker container was killed with `docker kill` in the
 middle of a page. Another worker picked that page up 37.5 s later (late acknowledgement,
-40 s Redis visibility timeout) and the crawl finished all 212 pages with none failed.
+40 s Redis visibility timeout). The crawl finished all 212 pages with none failed, and found the
+same 9,594 violations as the undisturbed runs.
 
 Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
 ## Real model runs
 
-Two fix runs on the sample shop with a free Gemini key, on 15 representative pages of 212
-(at most 3 per page template). Full output, including every patch: [bench/model-runs](bench/model-runs).
+Three fix runs on the sample shop with a free Gemini key, on 15 representative pages (at most
+3 per page template). Full output of runs 1 and 2, including every patch:
+[bench/model-runs](bench/model-runs). Run 3 is the one in the demo video.
 
 | Run | Code | Violations before → after (re-scan) | Patches verified / rejected | Model calls | Time |
 |---|---|---|---|---|---|
 | 1 | `d861be6` | 553 → 2 | 18 / 0 | 10 | 521 s |
 | 2 | `c634e12` | 553 → 0 | 21 / 0 | 12 | 422 s |
+| 3 | `2902ac2` | 553 → 61 | 18 / 2 | 12 | 224 s |
+
+The after counts are with every verified patch applied, including those that wait for a person.
+The three computed fixes that apply on their own take 553 to 303, with no model call.
+
+Results vary because the model does. In run 3 the verifier rejected one patch that broke the
+build and one that added landmark failures, and kept the rest.
 
 Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out
 every time (90 s per timeout), so two files got no fix. Two root causes changed the same
@@ -223,9 +253,23 @@ frontend/      React + Tailwind dashboard
 sample-site/   Deliberately inaccessible demo shop
 ```
 
+## Limits
+
+- Fixes work on Vite projects with React JSX. Scanning works on public sites that
+  need no login.
+- Every fix result above is from the bundled shop, whose defects were planted on purpose. Fixes
+  have not been measured on other projects.
+- Automated checks cover part of WCAG. Passing them is not full conformance.
+
+More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
+
 ## Third-party components
 
 - [axe-core](https://github.com/dequelabs/axe-core) 4.11.0 (MPL-2.0), vendored in
   `backend/app/vendor/`.
 - [Playwright](https://playwright.dev), FastAPI, Celery, Redis, PostgreSQL, SQLAlchemy,
-  React, Vite and Tailwind CSS, used under their open-source licences.
+  React, React Router, Vite, Tailwind CSS, Caddy, httpx, psycopg and Uvicorn, used under their
+  open-source licences.
+- Models, through their public APIs: Google Gemini Flash, with Groq and OpenRouter as optional
+  fallbacks.
+- Built with [Claude Code](https://claude.com/claude-code) as a coding assistant.
