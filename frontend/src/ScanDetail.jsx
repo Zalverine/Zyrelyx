@@ -20,6 +20,7 @@ export function ScanDetail({ id }) {
   if (error && !scan) {
     return (
       <div className="space-y-4">
+        <h1 className="text-2xl font-bold tracking-tight">Scan not available</h1>
         <Notice tone="error">{error.status === 404 ? 'This scan does not exist. It may have been removed.' : error.message}</Notice>
         <a href="#/" className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-indigo-700 hover:underline"><Icon name="arrowLeft" /> All scans</a>
       </div>
@@ -36,10 +37,13 @@ export function ScanDetail({ id }) {
           <b className="font-semibold">No page could be scanned, so there is no result.</b> {scan.error && `Reason: ${scan.error}.`}
         </Notice>
       )}
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <FindingsSummary findings={scan.findings} groups={groups} />
-        <CrawlPerformance m={scan.metrics} />
-      </div>
+      {/* A failed scan read nothing: a big "0 violations" would look like a clean result. */}
+      {scan.status !== 'failed' && (
+        <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+          <FindingsSummary findings={scan.findings} groups={groups} />
+          <CrawlPerformance m={scan.metrics} />
+        </div>
+      )}
       {scan.status === 'done' && <RemediationPanel scan={scan} />}
       <Results scan={scan} groups={groups} />
     </div>
@@ -225,13 +229,13 @@ function Results({ scan, groups }) {
         ))}
       </div>
       <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className="p-4 sm:p-5">
-        {tab === 'findings' ? <Findings groups={groups || []} /> : <Pages pages={scan.pages} />}
+        {tab === 'findings' ? <Findings groups={groups || []} status={scan.status} /> : <Pages pages={scan.pages} />}
       </div>
     </Card>
   )
 }
 
-function Findings({ groups }) {
+function Findings({ groups, status }) {
   const [open, setOpen] = useState(null)
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -241,7 +245,11 @@ function Findings({ groups }) {
     groups.forEach((g) => { c[keyOf(g)] = (c[keyOf(g)] || 0) + g.count })
     return c
   }, [groups])
-  if (!groups.length) return <p className="py-6 text-center text-sm text-slate-600">No findings yet.</p>
+  if (!groups.length) return <p className="py-6 text-center text-sm text-slate-600">{{
+    done: 'The automated checks found no failures on the scanned pages.',
+    failed: 'No page could be read. The Pages tab shows the error for each one.',
+    cancelled: 'The scan was cancelled before it found anything.',
+  }[status] || 'No findings yet.'}</p>
 
   const q = query.trim().toLowerCase()
   const shown = groups.filter((g) => (filter === 'all' || keyOf(g) === filter)

@@ -64,11 +64,12 @@ def _scan_of(url):
         return scan.id
 
 
-def _finish_all_runs():
+def _finish(*run_ids):
     from app.db import RemediationRun, session_scope
 
     with session_scope() as s:
-        s.query(RemediationRun).update({"stage": "done"})
+        for run_id in run_ids:
+            s.get(RemediationRun, run_id).stage = "done"
 
 
 def test_another_site_is_not_fixed_with_the_shops_code(client, monkeypatch):
@@ -89,16 +90,20 @@ def test_another_site_is_not_fixed_with_the_shops_code(client, monkeypatch):
 def test_demo_limits_fix_runs(client, monkeypatch):
     from app import main
 
-    _finish_all_runs()
-    monkeypatch.setattr(main, "MAX_ACTIVE_RUNS", 2)
+    from app.db import RemediationRun, session_scope
+
+    with session_scope() as s:
+        waiting = s.query(RemediationRun).filter(RemediationRun.stage.not_in(("done", "failed"))).count()
+    monkeypatch.setattr(main, "MAX_ACTIVE_RUNS", waiting + 2)
     scans = [_done_scan() for _ in range(3)]
-    first = client.post(f"/api/scans/{scans[0]}/remediations", json={}).json()["id"]
-    again = client.post(f"/api/scans/{scans[0]}/remediations", json={})
-    assert again.json()["id"] == first  # a double click does not queue a second run
-    assert client.post(f"/api/scans/{scans[1]}/remediations", json={}).status_code == 201
+    first, again, second = (client.post(f"/api/scans/{i}/remediations", json={}).json()["id"]
+                            for i in (scans[0], scans[0], scans[1]))
+    assert again == first != second  # a double click does not queue a second run
     assert client.post(f"/api/scans/{scans[2]}/remediations", json={}).status_code == 429
-    _finish_all_runs()
-    assert client.post(f"/api/scans/{scans[0]}/remediations", json={}).json()["id"] != first
+    _finish(first, second)
+    third = client.post(f"/api/scans/{scans[0]}/remediations", json={}).json()["id"]
+    assert third not in (first, second)
+    _finish(third)
 
 
 def test_queue_down_leaves_nothing_behind(client, monkeypatch):

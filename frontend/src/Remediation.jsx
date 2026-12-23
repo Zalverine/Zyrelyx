@@ -67,7 +67,7 @@ export function RemediationPanel({ scan }) {
   return (
     <section aria-labelledby="fix-heading" className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-end gap-4 border-b border-indigo-100 bg-gradient-to-r from-indigo-50 to-white px-6 py-5">
-        <div className="flex min-w-0 flex-1 gap-3">
+        <div className="flex min-w-0 grow basis-full gap-3 md:basis-0">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm"><Icon name="shield" className="h-5 w-5" /></span>
           <div className="min-w-0">
             <h2 id="fix-heading" className="text-lg font-semibold">Fix and verify</h2>

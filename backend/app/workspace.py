@@ -2,7 +2,8 @@
 
 Untrusted code runs here (dependency installs and the project's own build), so this
 only happens inside the remediation worker container, which runs as a non-root user,
-has CPU and memory limits and holds no secrets except an optional GitHub token.
+and has CPU and memory limits. The worker holds the model keys and an optional GitHub token;
+project code gets an emptied environment and cannot read the worker's (see protect_secrets).
 Install scripts are disabled (`npm ci --ignore-scripts`).
 """
 
@@ -195,7 +196,7 @@ def prepare(run_id: str, repo_url: str | None) -> Workspace:
         try:
             _run(cmd + [clone_url, str(checkout)], cwd=root, timeout=300)
         except WorkspaceError as exc:
-            if "could not read Username" in exc.output or "not found" in exc.output:
+            if re.search(r"could not read Username|Authentication failed|not found", exc.output):
                 branch = f" (or it has no branch {parts['branch']!r})" if parts.get("branch") else ""
                 raise WorkspaceError(f"could not clone {url}: the repository does not exist or is private{branch}") from exc
             raise

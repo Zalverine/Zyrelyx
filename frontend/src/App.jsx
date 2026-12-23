@@ -51,13 +51,13 @@ function DemoNotice() {
   const demo = useDemo()
   if (!demo) return null
   return (
-    <div className="border-b border-amber-200 bg-amber-50">
+    <section aria-label="About this demo" className="border-b border-amber-200 bg-amber-50">
       <p className="mx-auto max-w-6xl px-4 py-2.5 text-sm text-amber-900 sm:px-6">
         <b className="font-semibold">Public demo.</b> Scan any public site, or the bundled shop at{' '}
         <code className="rounded bg-amber-100 px-1">http://sample-site:4173/</code>. Fixes run on the bundled shop only,
         because building a repository runs its code; run A11yPilot yourself to fix your own.
       </p>
-    </div>
+    </section>
   )
 }
 
