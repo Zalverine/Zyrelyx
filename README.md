@@ -206,24 +206,26 @@ Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/resu
 
 ## Real model runs
 
-Three fix runs on the sample shop with a free Gemini key, on 15 representative pages (at most
-3 per page template). Full output of runs 1 and 2, including every patch:
-[bench/model-runs](bench/model-runs). Run 3 is the one in the demo video.
+Four fix runs on the sample shop with a free Gemini key, on 15 representative pages (at most
+3 per page template). Full output of runs 1, 2 and 4, including every patch:
+[bench/model-runs](bench/model-runs). Run 4 is the one in the demo video.
 
 | Run | Code | Violations before → after (re-scan) | Patches verified / rejected | Model calls | Time |
 |---|---|---|---|---|---|
 | 1 | `d861be6` | 553 → 2 | 18 / 0 | 10 | 521 s |
 | 2 | `c634e12` | 553 → 0 | 21 / 0 | 12 | 422 s |
 | 3 | `2902ac2` | 553 → 61 | 18 / 2 | 12 | 224 s |
+| 4 | `640a747` | 553 → 166 | 16 / 4 | 12 | 298 s |
 
 The after counts are with every verified patch applied, including those that wait for a person.
 The three computed fixes that apply on their own take 553 to 303, with no model call.
 
-The verifier has become stricter since these runs: it also rejects patches that crash or empty a
-page. The recorded patches of runs 1 and 2 were checked again with it on 12 pages, which took 469
-violations to 2 and 469 to 0, with no page damaged. No new model run has been made with it.
+The verifier became stricter before run 4: it now also rejects patches that crash or empty a page. The recorded patches of runs 1 and 2 were checked again with it on 12 pages, which took 469
+violations to 2 and 469 to 0, with no page damaged.
 
-Results vary because the model does. In run 3 the verifier rejected one patch that broke the
+Results vary because the model does. In run 4 it wrote three patches that did not build, two of
+them in the shared header, and one that added landmark failures. All four were rejected, which is
+why more violations remain. In run 3 the verifier rejected one patch that broke the
 build and one that added landmark failures, and kept the rest.
 
 Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out
