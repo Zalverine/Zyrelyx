@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { RemediationPanel } from './Remediation.jsx'
 import {
-  Badge, Card, IMPACT, IMPACT_KEYS, Icon, STATUS, Stat, StatusBadge, pathOf, seconds, usePoll, wcagLabel,
+  Badge, Card, IMPACT, IMPACT_KEYS, Icon, Notice, STATUS, Stat, StatusBadge, pathOf, seconds, usePoll, wcagLabel,
 } from './ui.jsx'
 
 export function ScanDetail({ id }) {
@@ -17,12 +17,25 @@ export function ScanDetail({ id }) {
     if (scan) document.title = `A11yPilot · ${scan.label || scan.target_url}`
   }, [scan?.label, scan?.target_url])
 
-  if (error) return <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</p>
+  if (error && !scan) {
+    return (
+      <div className="space-y-4">
+        <Notice tone="error">{error.status === 404 ? 'This scan does not exist. It may have been removed.' : error.message}</Notice>
+        <a href="#/" className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-indigo-700 hover:underline"><Icon name="arrowLeft" /> All scans</a>
+      </div>
+    )
+  }
   if (!scan) return <p className="text-slate-600">Loading scan…</p>
 
   return (
     <div className="space-y-6">
-      <ScanHeader scan={scan} onCancel={() => api.cancelScan(id)} />
+      <ScanHeader scan={scan} onCancel={() => api.cancelScan(id).catch(() => {})} />
+      {error && <Notice>Updates have paused: {error.message} Showing the last known state.</Notice>}
+      {scan.status === 'failed' && (
+        <Notice tone="error">
+          <b className="font-semibold">No page could be scanned, so there is no result.</b> {scan.error && `Reason: ${scan.error}.`}
+        </Notice>
+      )}
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <FindingsSummary findings={scan.findings} groups={groups} />
         <CrawlPerformance m={scan.metrics} />
@@ -347,7 +360,7 @@ function Pages({ pages }) {
               <td className="max-w-xs px-4 py-2.5 sm:px-5">
                 <span className="block truncate font-medium" title={p.url}>{pathOf(p.url)}</span>
                 {p.title && <span className="block truncate text-xs text-slate-600">{p.title}</span>}
-                {p.error && <span className="block truncate text-xs text-red-700">{p.error}</span>}
+                {p.error && <span className={`block text-xs ${p.status === 'done' ? 'text-slate-600' : 'text-red-700'}`}>{p.error}</span>}
               </td>
               <td className="px-3 py-2.5"><StatusBadge status={p.status} /></td>
               <td className="px-3 py-2.5 font-mono text-xs text-slate-600">{p.worker?.replace(/^worker@/, '') || '–'}</td>

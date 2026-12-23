@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -31,8 +32,9 @@ from urllib.parse import urlparse
 from sqlalchemy import select
 
 from . import colors, llm, workspace
+from .config import DEMO_REPOS, PUBLIC_DEMO
 from .db import Page, RemediationRun, RootCause, Scan, session_scope, utcnow
-from .scanner import scan_page
+from .scanner import PageError, scan_page
 
 log = logging.getLogger(__name__)
 
@@ -165,30 +167,70 @@ class Run:
 
 
 def scan_build(ws: workspace.Workspace, name: str, files: dict[str, str], paths: list[str],
-               capture_images: bool = False) -> tuple[list[F], dict]:
-    """Build the project with `files` overlaid, serve it, scan every path."""
+               capture_images: bool = False) -> tuple[list[F], dict, dict[str, "Render"]]:
+    """Build the project with `files` overlaid, serve it, scan every path.
+
+    Returns the findings, build and scan facts, and what each page rendered. A page missing from
+    the last one could not be scanned: it has no findings, which must not be read as "all fixed".
+    """
     t0 = time.monotonic()
     project = workspace.materialise(ws, name, files)
     dist, instrumented = workspace.build(ws, project)
     build_s = time.monotonic() - t0
     found: list[F] = []
-    failed = 0
+    rendered: dict[str, Render] = {}
     t1 = time.monotonic()
     with workspace.StaticServer(dist) as server:
         for path in paths:
-            try:
-                res = scan_page(server.origin + path, extra_hosts=("127.0.0.1",), source_tags=True,
-                                capture_images=capture_images)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("verify scan of %s failed: %s", path, exc)
-                failed += 1
+            for attempt in (1, 2):
+                try:
+                    res = scan_page(server.origin + path, extra_hosts=("127.0.0.1",), source_tags=True,
+                                    capture_images=capture_images)
+                    break
+                except PageError as exc:
+                    log.warning("verify scan of %s failed (attempt %s): %s", path, attempt, exc)
+            else:
                 continue
+            rendered[path] = Render(**res.rendered, script_errors=len(res.script_errors))
             for r in res.results:
                 found.append(F(path, r.rule_id, r.kind, r.state, r.impact, r.help, r.target, r.html,
                                r.summary, r.data or {}))
     meta = {"build_s": round(build_s, 1), "scan_s": round(time.monotonic() - t1, 1),
-            "pages": len(paths) - failed, "pages_failed": failed, "instrumented": instrumented}
-    return found, meta
+            "pages": len(rendered), "pages_failed": len(paths) - len(rendered), "instrumented": instrumented}
+    shutil.rmtree(project, ignore_errors=True)
+    return found, meta, rendered
+
+
+@dataclass(frozen=True)
+class Render:
+    """What a visitor gets when a page loads."""
+
+    text: int  # characters of visible text
+    images: int
+    controls: int  # links, buttons and fields that are visible and not hidden from screen readers
+    script_errors: int
+
+
+def damage(before: dict[str, Render], after: dict[str, Render]) -> dict[str, str]:
+    """Pages a set of patches broke or emptied: {path: what is wrong}.
+
+    Deleting an element, hiding it, or crashing the app also makes its failures go away. axe
+    cannot tell that from a fix, so this compares what the page still shows.
+    """
+    out = {}
+    for path, was in before.items():
+        now = after.get(path)
+        if now is None:
+            out[path] = "the page no longer loads"
+        elif now.script_errors > was.script_errors:
+            out[path] = "the page throws a script error it did not have before"
+        elif now.images < was.images:
+            out[path] = f"{was.images - now.images} of {was.images} images are gone"
+        elif now.controls < was.controls:
+            out[path] = f"{was.controls - now.controls} of {was.controls} links, buttons and fields are gone or hidden"
+        elif now.text < was.text * 0.9:
+            out[path] = f"the visible text shrank from {was.text} to {now.text} characters"
+    return out
 
 
 # ---------------------------------------------------------------- root-cause agent
@@ -326,8 +368,14 @@ def apply_edits(content: str, edits: list[dict]) -> str:
 
 
 def unified(file: str, before: str, after: str) -> str:
-    return "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                        fromfile=f"a/{file}", tofile=f"b/{file}"))
+    """A diff `git apply` accepts, also for files with \\r\\n endings or no newline at the end."""
+    def lines(text: str) -> list[str]:  # not splitlines(): that also splits on form feeds and U+2028
+        return re.findall(r"[^\n]*\n|[^\n]+$", text)
+
+    out = []
+    for line in difflib.unified_diff(lines(before), lines(after), fromfile=f"a/{file}", tofile=f"b/{file}"):
+        out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    return "".join(out)
 
 
 def fix_token_contrast(c: Cluster, sources: dict[str, str]) -> dict:
@@ -445,6 +493,46 @@ def _numbered(text: str) -> str:
     return "\n".join(f"{i + 1:4d} | {line}" for i, line in enumerate(text.splitlines()))
 
 
+def _text(value) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def read_fixes(data: dict) -> dict[int, dict]:
+    """The model's answer in the shape the loop relies on: {root cause id: fix}.
+
+    The answer is outside input: a field can be missing or have another type. An unusable fix or
+    edit is dropped; ValueError means nothing in the answer follows the format.
+    """
+    items = data.get("fixes")
+    if not isinstance(items, list):
+        raise ValueError('the answer has no "fixes" list')
+    fixes: dict[int, dict] = {}
+    for item in items:
+        rc_id = _as_int(item.get("root_cause_id")) if isinstance(item, dict) else None
+        if rc_id is None:
+            continue
+        raw = item.get("edits")
+        edits = [{"find": e["find"], "replace": e["replace"]} for e in (raw if isinstance(raw, list) else [])
+                 if isinstance(e, dict) and isinstance(e.get("find"), str) and e["find"].strip()
+                 and isinstance(e.get("replace"), str)]
+        try:
+            confidence = float(item.get("confidence") or 0)
+        except (TypeError, ValueError):
+            confidence = 0.0
+        fixes[rc_id] = {
+            "explanation": _text(item.get("explanation")),
+            "question": _text(item.get("question")),
+            # Half a patch is not a fix: if any edit was unusable, a person decides.
+            "needs_human": item.get("needs_human") is True or (isinstance(raw, list) and len(edits) < len(raw)),
+            "fixed_by": _as_int(item.get("fixed_by")),
+            "confidence": confidence,
+            "edits": edits,
+        }
+    if items and not fixes:
+        raise ValueError("no fix in the answer names a root cause")
+    return fixes
+
+
 def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[str, str]) -> tuple[dict, dict]:
     """One model call for every root cause in one file. Returns ({rc id: fix}, call info)."""
     lines = [f"File: {file}", "", _numbered(sources[file]), "", "Root causes in this file:"]
@@ -467,13 +555,9 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
     if any(c.family == "landmarks" for _, c in items):
         lines.append("\nFor landmark root causes, the location is the outermost wrapper element whose content "
                      "is not inside any landmark. Make that wrapper the right landmark element.")
-    result = llm.complete_json(SYSTEM_PROMPT, "\n".join(lines), images[:4], purpose=f"remediate:{file}")
-    fixes = {}
-    for fx in result.data.get("fixes", []):
-        try:
-            fixes[int(fx.get("root_cause_id"))] = fx
-        except (TypeError, ValueError):
-            continue
+    result = llm.complete_json(SYSTEM_PROMPT, "\n".join(lines), images[:4], purpose=f"remediate:{file}",
+                               check=read_fixes)
+    fixes = read_fixes(result.data)
     return fixes, {"provider": result.provider, "model": result.model, "cached": result.cached,
                    "latency_ms": result.latency_ms, "images": len(images[:4])}
 
@@ -620,7 +704,7 @@ def compare(baseline: list[F], after: list[F], rc_findings: dict[int, list[F]]) 
 
 
 def attribute(new: list[F], active: list[RootCause]) -> Counter:
-    """Blame each new failure on the patches most likely to have caused it: first those that
+    """The patches that may have caused the new failures: for each failure, first those that
     edited a file on the element's source chain, otherwise contrast tokens whose new value is
     one of the failing colours, otherwise patches of the same rule family."""
     suspects: Counter = Counter()
@@ -675,6 +759,17 @@ def _as_int(v) -> int | None:
 MODEL_STAGE_BUDGET_S = float(os.getenv("MODEL_STAGE_BUDGET_S", "900"))
 
 
+# Problems that no further call in this run can get past, in words for the dashboard.
+MODEL_PROBLEMS = {
+    "no_key": "No AI key is set on this server, so no patch was written for this root cause. "
+              "Set GEMINI_API_KEY and run the fix again.",
+    "bad_key": "The AI provider rejected this server's key, so no patch was written for this root cause. "
+               "Set a valid GEMINI_API_KEY and run the fix again.",
+    "quota": "The free AI quota for today is used up, so no patch was written for this root cause. Run the fix "
+             "again tomorrow: answers already received are cached, so only the rest is asked again.",
+}
+
+
 def run_remediation(run_id: str) -> None:
     run = Run(run_id)
     with session_scope() as s:
@@ -682,12 +777,18 @@ def run_remediation(run_id: str) -> None:
         scan = s.get(Scan, r.scan_id)
         repo_url = r.repo_url
         paths = []
-        for p in s.scalars(select(Page).where(Page.scan_id == scan.id, Page.status == "done").order_by(Page.id)):
+        for p in s.scalars(select(Page).where(Page.scan_id == scan.id, Page.status == "done", Page.error.is_(None)).order_by(Page.id)):
             u = urlparse(p.url)
             paths.append((u.path or "/") + (f"?{u.query}" if u.query else ""))
         s.query(RootCause).filter(RootCause.run_id == run_id).delete()  # clean slate on redelivery
 
+    if PUBLIC_DEMO and not workspace.is_sample(repo_url) and repo_url not in DEMO_REPOS:
+        raise RuntimeError("this public demo fixes only the bundled sample site")
+    if not paths:
+        raise RuntimeError("the scan read no pages, so there is nothing to fix")
+
     # --- prepare
+    run.stats(started_at=utcnow().isoformat())
     run.event("preparing", f"Fetching source ({'bundled sample site' if workspace.is_sample(repo_url) else repo_url})")
     ws = workspace.prepare(run_id, repo_url)
     run.stats(source=ws.source)
@@ -703,7 +804,14 @@ def run_remediation(run_id: str) -> None:
 
     # --- analysis agent: baseline on an instrumented build
     run.event("baseline", f"Building an instrumented copy and scanning {len(paths)} pages")
-    baseline, meta = scan_build(ws, "baseline", {}, paths, capture_images=True)
+    baseline, meta, rendered = scan_build(ws, "baseline", {}, paths, capture_images=True)
+    if not rendered:
+        raise RuntimeError("none of the pages could be opened on a fresh build of the source; "
+                           "check that the repository is the source of the scanned site")
+    if not any(r.text or r.images or r.controls for r in rendered.values()):
+        raise RuntimeError("a fresh build of the source shows only blank pages, so fixes could not be verified; "
+                           "the project may need environment variables or a server that the build does not have")
+    paths = [p for p in paths if p in rendered]  # a page without a baseline has nothing to compare with
     violations = [f for f in baseline if f.kind == "violation"]
     review = [f for f in baseline if f.kind == "review"]
     mapped = sum(1 for f in violations if f.src)
@@ -752,11 +860,12 @@ def run_remediation(run_id: str) -> None:
             fixes[rc_id] = {"tier": "human", "strategy": "none",
                             "explanation": "These elements could not be traced to a source file."}
     calls = cached = failed_in_row = 0
+    problem = None if llm.available() else "no_key"  # why the model wrote no patches, for the dashboard
     model_deadline = time.monotonic() + MODEL_STAGE_BUDGET_S
     for file, items in per_file.items():
         skip = None
-        if not llm.available():
-            skip = "No model is configured (set GEMINI_API_KEY), so no patch was written for this root cause."
+        if problem in MODEL_PROBLEMS:
+            skip = MODEL_PROBLEMS[problem]
         elif failed_in_row >= 3:
             skip = ("The model service failed for three files in a row, so this file was skipped. Run the fix "
                     "again later: answers already received are cached, so only the skipped files are asked again.")
@@ -766,23 +875,24 @@ def run_remediation(run_id: str) -> None:
         if skip:
             for rc_id, _ in items:
                 fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": skip}
-            if llm.available():
+            if problem != "no_key":
                 run.event("remediating", f"{file}: skipped ({skip.split(',')[0].split(' so ')[0].lower()})")
             continue
         try:
             got, info = model_fix_file(file, items, sources)
             calls += 1
             cached += info["cached"]
-            failed_in_row = 0
+            failed_in_row, problem = 0, None
             run.event("remediating", f"{file}: {len(items)} root causes, {info['provider']} {info['model']}"
                       + (" (cached)" if info["cached"] else f" in {info['latency_ms']} ms"))
         except llm.LLMUnavailable as exc:
             got, info = None, None
             failed_in_row += 1
-            run.event("remediating", f"{file}: model unavailable ({str(exc)[:120]})")
+            problem = exc.reason
+            run.event("remediating", f"{file}: model unavailable ({str(exc)[:200]})")
         for rc_id, c in items:
             if got is None:
-                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": (
+                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": MODEL_PROBLEMS.get(problem) or (
                     "Every configured model was busy or out of quota for this file, so no patch was written. "
                     "Run the fix again later.")}
                 continue
@@ -790,12 +900,11 @@ def run_remediation(run_id: str) -> None:
             if not fx:
                 fixes[rc_id] = {"tier": "human", "strategy": "model", "explanation": "The model returned no fix."}
                 continue
-            edits = [{"file": file, "find": e.get("find", ""), "replace": e.get("replace", "")}
-                     for e in fx.get("edits") or [] if e.get("find")]
+            edits = [{"file": file, **e} for e in fx["edits"]]
             tier = MAX_TIER.get(c.family, "approve")
-            if fx.get("needs_human") or not edits:
+            if fx["needs_human"] or not edits:
                 tier = "human"
-            elif c.family == "image-alt" and float(fx.get("confidence") or 0) < 0.6:
+            elif c.family == "image-alt" and fx["confidence"] < 0.6:
                 tier = "human"
             explanation = fx.get("explanation")
             unknown = undefined_classes(edits, sources)
@@ -805,7 +914,8 @@ def run_remediation(run_id: str) -> None:
             fixes[rc_id] = {"tier": tier, "strategy": "model", "explanation": explanation,
                             "question": fx.get("question"), "edits": edits, "fixed_by": fx.get("fixed_by"),
                             "confidence": fx.get("confidence"), "model": info}
-    run.stats(model={"calls": calls, "cached": cached, "configured": [p.name for p in llm.providers()]})
+    run.stats(model={"calls": calls, "cached": cached, "configured": [p.name for p in llm.providers()],
+                     "problem": problem})
 
     # Validate each patch applies, in order, and record its own diff.
     working: dict[str, str] = {}
@@ -859,7 +969,7 @@ def run_remediation(run_id: str) -> None:
                 merge_into(target, rc, rc_findings, "fixes these elements too")
 
     # --- verification agent
-    verify(run, ws, sources, paths, baseline, rc_findings)
+    verify(run, ws, sources, paths, baseline, rendered, rc_findings)
 
 
 def build_culprit(exc: Exception, round_no: int, active: list[RootCause]) -> tuple[set[int], str]:
@@ -874,7 +984,39 @@ def build_culprit(exc: Exception, round_no: int, active: list[RootCause]) -> tup
     return set(), ""
 
 
-def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
+# Verification keeps going until a round is clean. Each round but the last rejects at least one
+# patch, so it ends; this bounds the time when many patches are bad.
+VERIFY_BUDGET_S = float(os.getenv("VERIFY_BUDGET_S", "600"))
+
+
+def find_breaker(ws, name: str, sources: dict[str, str], active: list[RootCause], page: str,
+                 broken) -> RootCause | None:
+    """Find the patch that breaks a page by binary search over how many patches are applied.
+
+    broken(findings, rendered) judges one scan of that page. Patches are added in the order they
+    were written, because a later one can build on an earlier one.
+    """
+    def breaks(n: int) -> bool:
+        files, _ = overlay(active[:n], sources)
+        try:
+            found, _, rendered = scan_build(ws, name, files, [page])
+        except workspace.WorkspaceError:
+            return True  # does not even build
+        return broken(found, rendered)
+
+    good, bad = 0, len(active)  # nothing applied is the baseline; everything applied is broken
+    if breaks(0):
+        return None  # the page differs from one scan to the next; no patch is to blame
+    while bad - good > 1:
+        mid = (good + bad) // 2
+        if breaks(mid):
+            bad = mid
+        else:
+            good = mid
+    return active[bad - 1]
+
+
+def verify(run: Run, ws, sources, paths, baseline, rendered, rc_findings) -> None:
     with session_scope() as s:
         candidates = s.scalars(select(RootCause).where(RootCause.run_id == run.id, RootCause.status == "proposed")
                                .order_by(RootCause.id)).all()
@@ -886,52 +1028,91 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
     rejected: dict[int, str] = {}
     active = list(candidates)
     after, meta, new, per_rc = [], {}, [], {}
-    built = False
-    for round_no in range(1, 6):
+    clean = False  # the last scan covers exactly the patches in `active`
+    unstable: set[tuple] = set()  # differences that also appear without any patch
+    round_no = 0
+    deadline = time.monotonic() + VERIFY_BUDGET_S
+
+    def reject(rc: RootCause, why: str) -> None:
+        nonlocal active
+        rejected[rc.id] = why
+        active = [a for a in active if a.id != rc.id]
+
+    while active and not clean and time.monotonic() < deadline:
+        round_no += 1
         files, skipped = overlay(active, sources)
-        for rc_id in skipped:
-            rejected[rc_id] = "it was written on top of a patch that was rejected, and does not apply without it"
-        active = [rc for rc in active if rc.id not in skipped]
+        for rc in [rc for rc in active if rc.id in skipped]:
+            reject(rc, "it was written on top of a patch that was rejected, and does not apply without it")
         if not active:
             break
         run.event("verifying", f"Round {round_no}: rebuilding with {len(active)} patches and re-scanning {len(paths)} pages")
         try:
-            after, meta = scan_build(ws, f"verify-{round_no}", files, paths)
-            built = True
+            after, meta, now = scan_build(ws, f"verify-{round_no}", files, paths)
         except workspace.WorkspaceError as exc:
             broken, why = build_culprit(exc, round_no, active)
             if not broken:
-                raise
-            for rc in active:
-                if rc.id in broken:
-                    rejected[rc.id] = f"the patched file no longer builds: {why}"
-            active = [rc for rc in active if rc.id not in broken]
+                # The error names no patched file (a bundler message, say): search for the patch.
+                culprit = find_breaker(ws, "search", sources, active, paths[0], lambda _f, _r: False)
+                if culprit is None:
+                    raise
+                broken, why = {culprit.id}, "the bundler reported an error"
+            for rc in [rc for rc in active if rc.id in broken]:
+                reject(rc, f"the patched file no longer builds: {why}")
             run.event("verifying", f"Rejected {len(broken)} patch{'es' if len(broken) != 1 else ''} that broke the build "
                                    f"({why}); trying again without {'them' if len(broken) != 1 else 'it'}")
-            after, new, per_rc, built = [], [], {}, False
-            if not active:
-                break
             continue
-        per_rc, new = compare(baseline, after, {rc.id: rc_findings[rc.id] for rc in active})
-        if not new:
-            break
-        suspects = attribute(new, active)
-        if not suspects:
-            break
-        worst = suspects.most_common(1)[0][0]
-        examples = [f"{f.rule} on {f.page}" for f in new[:3]]
-        rejected[worst] = "introduced new failures: " + ", ".join(examples)
-        active = [rc for rc in active if rc.id != worst]
-        run.event("verifying", f"Rejected a patch that introduced {len(new)} new failures; trying again without it")
-        if not active:
-            break
 
-    if active and not built:
-        for rc in active:
-            rejected[rc.id] = "it could not be verified: the build kept failing within 5 rounds"
-        active = []
+        # First: do the pages still show what they showed? If not, their counts mean nothing.
+        hurt = {p: why for p, why in damage(rendered, now).items() if ("page", p) not in unstable}
+        if hurt:
+            page, why = next(iter(hurt.items()))
+            culprit = find_breaker(ws, "search", sources, active, page,
+                                   lambda _f, r: bool(damage({page: rendered[page]}, r)))
+            if culprit is None:
+                unstable.add(("page", page))
+                run.event("verifying", f"{page} also changes between scans without any patch; leaving it out")
+                paths = [p for p in paths if p != page]
+                baseline = [f for f in baseline if f.page != page]
+                rc_findings = {k: [f for f in fs if f.page != page] for k, fs in rc_findings.items()}
+                if not paths:
+                    break
+                continue
+            reject(culprit, f"it damaged the page {page}: {why}")
+            run.event("verifying", f"Rejected a patch that damaged {page} ({why}); trying again without it")
+            continue
+
+        per_rc, new = compare(baseline, after, {rc.id: rc_findings[rc.id] for rc in active})
+        new = [f for f in new if f.key not in unstable]
+        if not new:
+            useless = [rc for rc in active if per_rc[rc.id]["after"] >= per_rc[rc.id]["before"]]
+            if not useless:
+                clean = True
+                break
+            # Scan once more without them, so the reported count is of exactly the accepted patches.
+            for rc in useless:
+                reject(rc, "the patch did not remove any failure")
+            run.event("verifying", f"Rejected {len(useless)} patch{'es' if len(useless) != 1 else ''} that removed no failure")
+            continue
+        # Where the element's source names one patch, that is the one; otherwise search for it.
+        suspects = attribute(new, active)
+        worst = next(rc for rc in active if rc.id in suspects) if len(suspects) == 1 else None
+        if worst is None:
+            first = new[0]
+            limit = Counter(f.key for f in baseline if f.kind == "violation")[first.key]
+            worst = find_breaker(ws, "search", sources, active, first.page, lambda fs, _r: sum(
+                1 for f in fs if f.kind == "violation" and f.key == first.key) > limit)
+            if worst is None:
+                unstable.update(f.key for f in new if f.page == first.page and f.rule == first.rule)
+                continue
+        examples = [f"{f.rule} on {f.page}" for f in new[:3]]
+        reject(worst, "introduced new failures: " + ", ".join(examples))
+        run.event("verifying", f"Rejected a patch that introduced {len(new)} new failures; trying again without it")
+
+    if not clean:
+        for rc in list(active):
+            reject(rc, "it could not be verified: no clean build was reached in the time allowed")
     base_v = sum(1 for f in baseline if f.kind == "violation")
-    after_v = sum(1 for f in after if f.kind == "violation") if active else base_v
+    after_v = sum(1 for f in after if f.kind == "violation") if clean else base_v
     with session_scope() as s:
         for rc in s.scalars(select(RootCause).where(RootCause.run_id == run.id, RootCause.status == "proposed")):
             if rc.id in rejected:
@@ -939,21 +1120,14 @@ def verify(run: Run, ws, sources, paths, baseline, rc_findings) -> None:
                 rc.decision = None if rc.decision == "auto" else rc.decision
                 rc.verification = {"reason": rejected[rc.id]}
                 continue
-            res = per_rc.get(rc.id, {"before": rc.finding_count, "after": rc.finding_count})
-            rc.verification = res
-            if res["after"] == 0:
-                rc.status = "verified"
-            elif res["after"] < res["before"]:
-                rc.status = "partial"
-            else:
-                rc.status = "rejected"
-                rc.verification = {**res, "reason": "the patch did not remove any failure"}
-                if rc.decision == "auto":
-                    rc.decision = None
-    run.stats(verification={**meta, "violations_before": base_v, "violations_after": after_v,
-                            "new_failures": len(new), "rounds": round_no,
+            rc.verification = per_rc[rc.id]
+            rc.status = "verified" if per_rc[rc.id]["after"] == 0 else "partial"
+    # meta describes the last build; pages is what the counts below cover.
+    run.stats(verification={**meta, "pages": len(paths), "violations_before": base_v, "violations_after": after_v,
+                            "new_failures": 0, "rounds": round_no,
                             "patches_tested": len(candidates), "patches_rejected": len(rejected)})
-    run.event("done", f"Verified: {base_v} -> {after_v} violations with all proposed patches applied")
+    run.event("done", f"Verified: {base_v} -> {after_v} violations with the accepted patches applied"
+              if clean else "No patch passed verification")
     _finish(run)
 
 

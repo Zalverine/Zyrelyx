@@ -6,16 +6,29 @@ import logging
 import time
 
 from celery.exceptions import SoftTimeLimitExceeded
+from celery.signals import worker_ready
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.dialects.postgresql import insert
 
 from .celery_app import celery_app
-from .db import Finding, Page, Scan, session_scope, utcnow
-from .safety import same_site_link
+from .db import Finding, Page, RemediationRun, Scan, session_scope, utcnow
+from .safety import normalise, origin_of, same_site, same_site_link
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
+RUN_LIMIT_S = 1800  # hard limit of one remediation run
+
+
+def _clean(value):
+    """Page content as Postgres can store it: no NUL characters, no unpaired surrogates."""
+    if isinstance(value, str):
+        return value.replace("\x00", "\ufffd").encode("utf-8", "replace").decode()
+    if isinstance(value, dict):
+        return {_clean(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    return value
 
 
 @celery_app.task(name="scan_page", bind=True, max_retries=None)
@@ -27,8 +40,24 @@ def scan_page_task(self, page_id: int) -> None:
         if page is None or page.status == "done":
             return  # duplicate delivery after a worker died mid-ack; nothing to do
         scan = s.get(Scan, page.scan_id)
-        if scan.status in ("done", "failed", "cancelled"):
+        if page.status == "failed" or scan.status in ("done", "failed", "cancelled"):
             return
+        if page.attempts >= MAX_ATTEMPTS:
+            # Earlier attempts killed their worker (time limit or memory) before they could
+            # report back. Without this the page would be handed out for ever.
+            page.status = "failed"
+            page.error = page.error or "the page stopped the browser worker each time it was tried"
+            page.finished_at = utcnow()
+            given_up = page.scan_id
+        else:
+            given_up = None
+    if given_up:
+        _maybe_finish(given_up)
+        return
+
+    with session_scope() as s:
+        page = s.get(Page, page_id)
+        scan = s.get(Scan, page.scan_id)
         page.status = "running"
         page.attempts += 1
         page.worker = worker
@@ -46,12 +75,13 @@ def scan_page_task(self, page_id: int) -> None:
         from .scanner import scan_page  # imported lazily so the API never loads Playwright
 
         result = scan_page(url)
-    except SoftTimeLimitExceeded as exc:
-        _fail_or_retry(page_id, scan_id, attempts, f"timed out: {exc}")
+    except SoftTimeLimitExceeded:
+        _fail_or_retry(page_id, scan_id, attempts, "the page did not finish in time")
         return
     except Exception as exc:  # noqa: BLE001 - any page error is recorded, not raised
         log.warning("scan of %s failed: %s", url, exc)
-        _fail_or_retry(page_id, scan_id, attempts, str(exc)[:500])
+        # A missing page or a file download will be the same next time; don't ask again.
+        _fail_or_retry(page_id, scan_id, attempts if getattr(exc, "retry", True) else MAX_ATTEMPTS, str(exc)[:500])
         return
 
     new_page_ids: list[int] = []
@@ -62,9 +92,13 @@ def scan_page_task(self, page_id: int) -> None:
         except OperationalError as exc:  # deadlock or lost connection: the transaction rolled back
             log.warning("recording %s failed (attempt %s): %s", url, attempt + 1, exc)
             if attempt == 2:
-                _fail_or_retry(page_id, scan_id, attempts, f"could not save results: {exc}"[:500])
+                _fail_or_retry(page_id, scan_id, attempts, f"could not save results: {type(exc).__name__}")
                 return
             time.sleep(0.2 * (attempt + 1))
+        except Exception as exc:  # noqa: BLE001 - a page whose results can't be stored must still end
+            log.exception("recording %s failed", url)
+            _fail_or_retry(page_id, scan_id, attempts, f"could not save results: {type(exc).__name__}")
+            return
 
     for pid in new_page_ids:
         scan_page_task.delay(pid)
@@ -83,13 +117,19 @@ def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) 
     with session_scope() as s:
         scan = s.execute(select(Scan).where(Scan.id == scan_id).with_for_update(key_share=True)).scalar_one()
         page = s.get(Page, page_id)
+        if page.status == "done":
+            return []  # another worker finished a re-delivered copy of this job first
         finished = utcnow()
         page.status = "done"
-        page.title = (result.title or "")[:300]
+        page.title = _clean(result.title or "")[:300]
         page.finished_at = finished
         page.duration_ms = int((finished - page.started_at).total_seconds() * 1000)
+        origin, elsewhere = _follow_redirect(s, scan, page, depth, origin, result.final_url)
+        if elsewhere:
+            page.error = elsewhere
+            return []
         page.violation_count = sum(1 for r in result.results if r.kind == "violation")
-        page.interactions = result.interactions
+        page.interactions = _clean(result.interactions)
         s.add_all(
             Finding(
                 scan_id=scan_id,
@@ -101,17 +141,17 @@ def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) 
                 help=r.help,
                 help_url=r.help_url,
                 tags=r.tags,
-                target=r.target,
-                html=r.html,
-                summary=r.summary,
-                data=r.data,
+                target=_clean(r.target),
+                html=_clean(r.html),
+                summary=_clean(r.summary),
+                data=_clean(r.data),
             )
             for r in result.results
         )
 
         # The lock taken above also keeps concurrent workers from overshooting max_pages.
         links = []
-        for href in result.links:
+        for href in result.links if scan.status != "cancelled" else ():
             link = same_site_link(result.final_url, href, origin)
             if link and link not in links:
                 links.append(link)
@@ -132,6 +172,30 @@ def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) 
                     new_page_ids.append(new_id)
                     room -= 1
     return new_page_ids
+
+
+def _follow_redirect(s, scan: Scan, page: Page, depth: int, origin: str, final_url: str) -> tuple[str, str | None]:
+    """Decide what a redirected page counts as. Returns (origin to crawl, why it is not counted).
+
+    The first page may move the scan: someone who types http://example.com means the site at
+    https://www.example.com. Any other page that lands on a different site, or on a page the scan
+    already has, is noted and not counted, so its failures are neither misattributed nor doubled.
+    """
+    final = normalise(final_url)
+    if final == page.url or len(final) > 2000:
+        return origin, None
+    landed = origin_of(final)
+    if depth == 0:
+        if landed != origin and same_site(landed, origin):
+            scan.origin = origin = landed
+            page.url = final
+        return origin, None  # the page the person asked for is always counted
+    if landed != origin:
+        return origin, f"not counted: redirects to another site, {landed}"[:500]
+    twin = s.scalar(select(Page.id).where(Page.scan_id == scan.id, Page.url == final, Page.id != page.id))
+    if twin is not None:
+        return origin, f"not counted: same page as {final}"[:500]
+    return origin, None
 
 
 def _fail_or_retry(page_id: int, scan_id: str, attempts: int, error: str) -> None:
@@ -158,58 +222,112 @@ def _maybe_finish(scan_id: str) -> None:
             .where(Page.scan_id == scan_id, Page.status.in_(("queued", "running")))
         )
         if open_pages == 0:
+            # A scan that could not read a single page has no result: "0 violations" would be a lie.
+            read = s.scalar(select(func.count()).select_from(Page).where(Page.scan_id == scan_id, Page.status == "done"))
             s.execute(
                 update(Scan)
                 .where(Scan.id == scan_id, Scan.status.in_(("queued", "crawling")))
-                .values(status="done", finished_at=utcnow())
+                .values(status="done" if read else "failed", finished_at=utcnow())
             )
 
 
 # acks_late is off here on purpose: Redis re-delivers any message left unacknowledged past the
 # 40 s visibility timeout, and a remediation run takes minutes.
-@celery_app.task(name="remediate", bind=True, acks_late=False, soft_time_limit=1700, time_limit=1800)
+@celery_app.task(name="remediate", bind=True, acks_late=False, soft_time_limit=1700, time_limit=RUN_LIMIT_S)
 def remediate_task(self, run_id: str) -> None:
     """Runs the four-agent loop for one remediation run (queue: remediate)."""
+    from . import workspace
     from .agents import run_remediation
 
     try:
         run_remediation(run_id)
+    except SoftTimeLimitExceeded:
+        log.warning("remediation %s ran out of time", run_id)
+        _fail_run(run_id, "The run took longer than its time limit and was stopped.")
     except Exception as exc:  # noqa: BLE001 - record any failure on the run for the dashboard
         log.exception("remediation %s failed", run_id)
-        with session_scope() as s:
-            from .db import RemediationRun
+        _fail_run(run_id, str(exc) or type(exc).__name__)
+    finally:
+        workspace.trim(run_id)
 
-            run = s.get(RemediationRun, run_id)
-            run.stage = "failed"
-            run.error = str(exc)[:2000]
-            run.finished_at = utcnow()
-            run.events = [*run.events, {"t": None, "stage": "failed", "msg": str(exc)[:300]}]
+
+def _fail_run(run_id: str, why: str) -> None:
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id, with_for_update=True)
+        if run is None or run.stage in ("done", "failed"):
+            return
+        run.stage = "failed"
+        run.error = _clean(why)[:2000]
+        run.finished_at = utcnow()
+        run.events = [*run.events, {"t": None, "stage": "failed", "msg": _clean(why)[:300]}]
+
+
+def fail_interrupted_runs() -> int:
+    """Called when the remediation worker starts. It is the only one and runs one task at a time,
+    so a run that already left the queue belonged to a process that is gone."""
+    with session_scope() as s:
+        ids = list(s.scalars(select(RemediationRun.id).where(RemediationRun.stage.not_in(("queued", "done", "failed")))))
+    for run_id in ids:
+        _fail_run(run_id, "The fix worker restarted during this run. Start it again.")
+    return len(ids)
+
+
+@worker_ready.connect
+def _on_worker_ready(sender=None, **_) -> None:
+    if str(getattr(sender, "hostname", "")).startswith("remediator@"):
+        n = fail_interrupted_runs()
+        if n:
+            log.warning("marked %s interrupted remediation runs as failed", n)
 
 
 STALE_RUNNING_S = 90
+STALE_QUEUED_S = 120
+
+
+def _queue_is_empty(queue: str) -> bool:
+    """Whether the broker holds no waiting job on this queue."""
+    with celery_app.connection_for_read() as conn:
+        return conn.default_channel.client.llen(queue) == 0
 
 
 @celery_app.task(name="reap_stale_pages")
 def reap_stale_pages() -> int:
-    """Safety net behind acks_late: requeue pages whose worker vanished mid-scan.
+    """Safety net behind acks_late: requeue pages whose job was lost, and end what cannot end itself.
 
-    A page job has a hard limit of 35 s, so a page still 'running' after 90 s belongs to
-    a dead worker. Requeueing is safe because the task is idempotent per attempt.
+    - 'running' for 90 s: a page job has a hard limit of 35 s, so its worker is dead.
+    - 'queued' for 2 minutes while the broker's queue is empty: the worker died after saving the
+      page and before enqueueing its job (or the broker lost it).
+    - remediation runs past their time limit: the worker was killed.
+    Requeueing is safe because the task is idempotent per attempt, and scan_page gives a page up
+    after MAX_ATTEMPTS.
     """
     from datetime import timedelta
 
-    cutoff = utcnow() - timedelta(seconds=STALE_RUNNING_S)
+    now = utcnow()
+    lost = (Page.status == "running") & (Page.started_at < now - timedelta(seconds=STALE_RUNNING_S))
+    if _queue_is_empty("pages"):
+        lost |= (Page.status == "queued") & (Page.queued_at < now - timedelta(seconds=STALE_QUEUED_S))
     with session_scope() as s:
         stale = s.scalars(
             select(Page).join(Scan, Scan.id == Page.scan_id)
-            .where(Page.status == "running", Page.started_at < cutoff, Scan.status == "crawling")
+            .where(lost, Scan.status.in_(("queued", "crawling"))).with_for_update(of=Page, skip_locked=True)
         ).all()
         ids = []
         for page in stale:
+            if page.status == "running":
+                page.error = "the page stopped the browser worker" if page.attempts >= MAX_ATTEMPTS else \
+                    "worker lost; requeued by reaper"
             page.status = "queued"
-            page.queued_at = utcnow()
-            page.error = "worker lost; requeued by reaper"
+            page.queued_at = now
             ids.append(page.id)
+        limit = (now - timedelta(seconds=RUN_LIMIT_S + 60)).isoformat()
+        overdue = [
+            run.id for run in s.scalars(select(RemediationRun).where(
+                RemediationRun.stage.not_in(("queued", "done", "failed"))))
+            if (run.stats or {}).get("started_at", limit) < limit
+        ]
     for pid in ids:
         scan_page_task.delay(pid)
+    for run_id in overdue:
+        _fail_run(run_id, "The fix worker stopped during this run. Start it again.")
     return len(ids)

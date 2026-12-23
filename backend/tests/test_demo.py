@@ -52,3 +52,92 @@ def test_demo_limits_running_scans(client, monkeypatch):
     assert client.post("/api/scans", json={"url": "http://sample-site:4173/", "max_pages": 5}).status_code == 201
     r = client.post("/api/scans", json={"url": "http://sample-site:4173/", "max_pages": 5})
     assert r.status_code == 429
+
+
+def _scan_of(url):
+    from app.db import Scan, session_scope
+
+    with session_scope() as s:
+        scan = Scan(target_url=url, origin=url, status="done")
+        s.add(scan)
+        s.flush()
+        return scan.id
+
+
+def _finish_all_runs():
+    from app.db import RemediationRun, session_scope
+
+    with session_scope() as s:
+        s.query(RemediationRun).update({"stage": "done"})
+
+
+def test_another_site_is_not_fixed_with_the_shops_code(client, monkeypatch):
+    from app import main
+
+    scan_id = _scan_of("https://example.com/")
+    r = client.post(f"/api/scans/{scan_id}/remediations", json={})
+    assert r.status_code == 403 and "sample site" in r.json()["detail"]
+    assert client.get(f"/api/scans/{scan_id}").json()["is_sample"] is False
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)
+    for repo in (None, "sample"):
+        r = client.post(f"/api/scans/{scan_id}/remediations", json={"repo_url": repo})
+        assert r.status_code == 400 and "source code" in r.json()["detail"]
+    r = client.post(f"/api/scans/{scan_id}/remediations", json={"repo_url": "https://example.com/x"})
+    assert r.status_code == 400 and "github.com/owner/repo" in r.json()["detail"]
+
+
+def test_demo_limits_fix_runs(client, monkeypatch):
+    from app import main
+
+    _finish_all_runs()
+    monkeypatch.setattr(main, "MAX_ACTIVE_RUNS", 2)
+    scans = [_done_scan() for _ in range(3)]
+    first = client.post(f"/api/scans/{scans[0]}/remediations", json={}).json()["id"]
+    again = client.post(f"/api/scans/{scans[0]}/remediations", json={})
+    assert again.json()["id"] == first  # a double click does not queue a second run
+    assert client.post(f"/api/scans/{scans[1]}/remediations", json={}).status_code == 201
+    assert client.post(f"/api/scans/{scans[2]}/remediations", json={}).status_code == 429
+    _finish_all_runs()
+    assert client.post(f"/api/scans/{scans[0]}/remediations", json={}).json()["id"] != first
+
+
+def test_queue_down_leaves_nothing_behind(client, monkeypatch):
+    from app import main
+
+    def down(*a):
+        raise ConnectionError("redis is gone")
+
+    before = len(client.get("/api/scans").json())
+    monkeypatch.setattr(main.scan_page_task, "delay", down)
+    monkeypatch.setattr(main.remediate_task, "delay", down)
+    r = client.post("/api/scans", json={"url": "http://sample-site:4173/", "label": "queue-down"})
+    assert r.status_code == 503 and "queue" in r.json()["detail"]
+    assert before == 50 or len(client.get("/api/scans").json()) == before
+    assert "queue-down" not in [s["label"] for s in client.get("/api/scans").json()]
+    scan_id = _done_scan()
+    assert client.post(f"/api/scans/{scan_id}/remediations", json={}).status_code == 503
+    assert client.get(f"/api/scans/{scan_id}/remediations").json() == []
+
+
+def test_failed_scan_says_why_and_cancel_ends_its_pages(client):
+    from app.db import Page, Scan, session_scope
+
+    with session_scope() as s:
+        failed = Scan(target_url="https://a.example/", origin="https://a.example", status="failed")
+        failed.pages = [Page(url="https://a.example/", status="failed", error="the site answered with HTTP 403")]
+        running = Scan(target_url="https://a.example/", origin="https://a.example", status="crawling")
+        running.pages = [Page(url="https://a.example/"), Page(url="https://a.example/b", status="done")]
+        s.add_all([failed, running])
+        s.flush()
+        ids = failed.id, running.id
+    assert client.get(f"/api/scans/{ids[0]}").json()["error"] == "the site answered with HTTP 403"
+    assert client.post(f"/api/scans/{ids[1]}/cancel").json()["finished_at"]
+    pages = client.get(f"/api/scans/{ids[1]}").json()["pages"]
+    assert [p["status"] for p in pages] == ["cancelled", "done"]
+
+
+def test_health_reports_the_ai_state(client, monkeypatch):
+    from app import llm
+
+    monkeypatch.setattr(llm, "_PROVIDERS", [])
+    assert client.get("/api/health").json()["ai"] == {"state": "no_key", "providers": []}

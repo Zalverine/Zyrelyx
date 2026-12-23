@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { useDemo } from './demo.js'
-import { Badge, Icon, Stat } from './ui.jsx'
+import { useDemo, useHealth } from './demo.js'
+import { Badge, Icon, Notice, Stat } from './ui.jsx'
 
 const STAGES = [
   { id: 'analysis', label: 'Analysis', match: ['queued', 'preparing', 'baseline', 'analysing'], hint: 'instrumented build, re-scan' },
@@ -23,6 +23,15 @@ const STATUS = {
   proposed: 'bg-slate-100 text-slate-800 ring-slate-300',
   no_patch: 'bg-slate-100 text-slate-700 ring-slate-200',
   pending: 'bg-slate-100 text-slate-700 ring-slate-200',
+}
+
+// What a missing or failing AI key means for a fix run. Computed fixes never need the model.
+const COMPUTED = 'Fixes that are computed (contrast colours, page language) still run and are verified.'
+const AI_PROBLEM = {
+  no_key: `No AI key is set on this server, so patches that need the model are not written. ${COMPUTED}`,
+  bad_key: `The AI provider rejected this server's key, so patches that need the model are not written. ${COMPUTED}`,
+  quota: `The free AI quota for today is used up. ${COMPUTED} Answers already received are reused.`,
+  busy: `The free AI models were busy a moment ago, so some patches may be missing. ${COMPUTED} Running again later fills the gaps.`,
 }
 
 const btnPrimary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60'
@@ -52,6 +61,9 @@ export function RemediationPanel({ scan }) {
 
   const latest = runs[0]
   const demo = useDemo()
+  const ai = useHealth()?.ai?.state
+  // The demo fixes the bundled shop only, so for any other site there is nothing to start.
+  const unavailable = demo && !scan.is_sample
   return (
     <section aria-labelledby="fix-heading" className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-end gap-4 border-b border-indigo-100 bg-gradient-to-r from-indigo-50 to-white px-6 py-5">
@@ -64,18 +76,26 @@ export function RemediationPanel({ scan }) {
             </p>
           </div>
         </div>
-        <label className="text-sm font-medium">
+        {!unavailable && <label className="text-sm font-medium">
           Source repository
           <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
             placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
             className="mt-1.5 block w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50" />
-        </label>
-        <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
+        </label>}
+        {!unavailable && <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
           {busy ? 'Starting…' : latest ? 'Run again' : 'Find root causes and fix'}
-        </button>
+        </button>}
       </div>
+      {!latest && !unavailable && AI_PROBLEM[ai] && <Notice className="mx-6 mt-4">{AI_PROBLEM[ai]}</Notice>}
       {error && <p role="alert" className="mx-6 mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
-      {!latest && !error && (
+      {unavailable && (
+        <p className="px-6 py-5 text-sm leading-6 text-slate-700">
+          Fixing needs a site's source code, and building it runs that code, so this public demo fixes only the bundled shop.
+          To see the fix loop, <a href="#/" className="font-medium text-indigo-700 underline underline-offset-2">start a scan</a> of{' '}
+          <code className="rounded bg-slate-100 px-1">http://sample-site:4173/</code>.
+        </p>
+      )}
+      {!latest && !error && !unavailable && (
         <p className="px-6 py-5 text-sm text-slate-600">No fix run yet for this scan.</p>
       )}
       {latest && <div className="p-6"><RunView key={latest.id} id={latest.id} /></div>}
@@ -121,16 +141,23 @@ function RunView({ id }) {
     ;(byTier[tier] || byTier.human).push(rc)
   })
   const refresh = () => api.getRemediation(id).then(setRun)
+  const finished = ['done', 'failed'].includes(run.stage)
+  const hasVerified = causes.some((rc) => ['verified', 'partial'].includes(rc.status))
+  const hasAccepted = causes.some((rc) => ['verified', 'partial'].includes(rc.status) && ['auto', 'approved'].includes(rc.decision))
   const verified = causes.filter((rc) => ['verified', 'partial'].includes(rc.status)).length
   const rejected = causes.filter((rc) => rc.status === 'rejected').length
 
   return (
     <div className="space-y-6">
-      <Pipeline stage={run.stage} />
-      {run.stage === 'failed' && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">Run failed: {run.error}</p>}
+      <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
+      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker. Runs are handled one at a time.</p>}
+      {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
+      {m && AI_PROBLEM[m.problem || (m.configured?.length ? null : 'no_key')] && (
+        <Notice>{AI_PROBLEM[m.problem || 'no_key']}</Notice>
+      )}
 
       <div className="grid gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,2fr)]">
-        <BeforeAfter v={v} b={b} />
+        <BeforeAfter v={v} b={b} finished={finished} />
         <dl className="grid grid-cols-2 content-center gap-x-4 gap-y-5 rounded-xl border border-slate-200 p-5 sm:grid-cols-4">
         <Stat label="Traced to source" value={b ? `${Math.round((b.mapped_to_source / Math.max(b.violations, 1)) * 100)}%` : null}
           hint={b ? `${b.mapped_to_source} of ${b.violations}` : null} />
@@ -143,12 +170,13 @@ function RunView({ id }) {
 
       {run.stage === 'done' && (
         <div className="flex flex-wrap items-center gap-2">
-          <a className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-700" href={api.patchUrl(id)}>
+          {hasAccepted && <a className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-700" href={api.patchUrl(id)}>
             <Icon name="download" /> Download patch (applied + approved)
-          </a>
-          <a className={btnSecondary} href={api.patchUrl(id, 'verified')}>
+          </a>}
+          {hasVerified && <a className={btnSecondary} href={api.patchUrl(id, 'verified')}>
             <Icon name="download" /> Download every verified patch
-          </a>
+          </a>}
+          {!hasVerified && <p className="text-sm text-slate-700">No patch passed verification in this run, so there is nothing to download.</p>}
           <PullRequestButton run={run} onDone={refresh} />
         </div>
       )}
@@ -234,13 +262,15 @@ function PullRequestButton({ run, onDone }) {
   )
 }
 
-function Pipeline({ stage }) {
-  const idx = STAGES.findIndex((s) => s.match.includes(stage))
+function Pipeline({ stage, lastStage }) {
+  // A failed run shows where it stopped.
+  const at = stage === 'failed' ? lastStage || 'queued' : stage
+  const idx = STAGES.findIndex((s) => s.match.includes(at))
   const done = stage === 'done'
   return (
     <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Agent pipeline">
       {STAGES.map((s, i) => {
-        const state = done || i < idx ? 'done' : i === idx ? (stage === 'failed' ? 'failed' : 'active') : 'waiting'
+        const state = done || i < idx ? 'done' : i === idx ? (stage === 'failed' ? 'failed' : stage === 'queued' ? 'waiting' : 'active') : 'waiting'
         const box = {
           done: 'border-emerald-200 bg-emerald-50/60',
           active: 'border-indigo-300 bg-indigo-50 ring-2 ring-indigo-200',
@@ -271,13 +301,13 @@ function Pipeline({ stage }) {
 }
 
 // Before and after counts from the verification re-scan; nothing here is estimated.
-function BeforeAfter({ v, b }) {
+function BeforeAfter({ v, b, finished }) {
   if (!v) {
     return (
       <div className="rounded-xl border border-slate-200 p-5">
         <p className="text-xs font-medium text-slate-600">Violations on the instrumented build</p>
         <p className="mt-1 text-3xl font-bold tabular-nums">{b ? b.violations.toLocaleString() : '–'}</p>
-        <p className="mt-1 text-xs text-slate-600">The after count appears once verification re-scans the patched build.</p>
+        <p className="mt-1 text-xs text-slate-600">{finished ? 'No patched build was scanned in this run.' : 'The after count appears once verification re-scans the patched build.'}</p>
       </div>
     )
   }
@@ -308,9 +338,11 @@ function BeforeAfter({ v, b }) {
 function RootCauseCard({ rc, also = [], onChange }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
   async function decide(decision) {
     setBusy(true)
-    try { await api.decide(rc.id, decision); await onChange() } finally { setBusy(false) }
+    setError(null)
+    try { await api.decide(rc.id, decision); await onChange() } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   const ver = rc.verification || {}
   const canDecide = rc.tier === 'approve' && ['verified', 'partial'].includes(rc.status)
@@ -357,6 +389,7 @@ function RootCauseCard({ rc, also = [], onChange }) {
               ))}
             </div>
           )}
+          {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
           {canDecide && (
             <div className="flex gap-2">
               <button disabled={busy} onClick={() => decide('approved')} className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800">Approve patch</button>

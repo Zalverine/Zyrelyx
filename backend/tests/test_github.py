@@ -47,6 +47,9 @@ class FakeWorkspace:
     def read(self, rel):
         return self.files[rel]
 
+    def native(self, rel, text):
+        return text
+
 
 def rc(i, title, edits):
     return SimpleNamespace(id=i, title=title, explanation="why", verification={"before": 5, "after": 0},

@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import logging
 import statistics
 from collections import Counter, defaultdict
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from .celery_app import celery_app
-from .config import CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, PUBLIC_DEMO
-from fastapi.responses import PlainTextResponse
-
-from .db import Finding, Page, RemediationRun, RootCause, Scan, init_db, session_scope
+from .config import (
+    CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
+)
+from .db import Finding, Page, RemediationRun, RootCause, Scan, init_db, session_scope, utcnow
 from .safety import UnsafeURL, check_url, origin_of
 from .tasks import remediate_task, scan_page_task
 
+log = logging.getLogger(__name__)
 app = FastAPI(title="A11yPilot API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
@@ -33,10 +38,10 @@ def _startup() -> None:
 
 
 class ScanIn(BaseModel):
-    url: str
-    repo_url: str | None = None
+    url: str = Field(max_length=2000)
+    repo_url: str | None = Field(default=None, max_length=500)
     max_pages: int = Field(default=50, ge=1)
-    label: str | None = None
+    label: str | None = Field(default=None, max_length=120)
 
 
 def _iso(dt):
@@ -59,26 +64,59 @@ def _scan_summary(scan: Scan) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "public_demo": PUBLIC_DEMO, "max_pages": MAX_PAGES_LIMIT}
+    from . import llm
+
+    try:
+        ai = llm.status()
+    except SQLAlchemyError:
+        return {"ok": False, "public_demo": PUBLIC_DEMO, "max_pages": MAX_PAGES_LIMIT, "ai": {"state": "ready", "providers": []}}
+    return {"ok": True, "public_demo": PUBLIC_DEMO, "max_pages": MAX_PAGES_LIMIT, "ai": ai}
+
+
+def _one_at_a_time(s, name: str) -> None:
+    """Hold a lock until this transaction ends, so two requests can't both pass a limit check."""
+    s.execute(select(func.pg_advisory_xact_lock(func.hashtext(name))))
+
+
+def _enqueue(task, item_id) -> None:
+    """Hand a job to the workers, or answer 503 when the queue is unreachable."""
+    try:
+        task.delay(item_id)
+    except Exception as exc:  # noqa: BLE001 - kombu and redis raise unrelated types here
+        log.exception("could not enqueue %s", task.name)
+        raise HTTPException(503, "The job queue is not reachable. Try again in a minute.") from exc
+
+
+def _is_sample_scan(scan: Scan) -> bool:
+    return urlparse(scan.target_url).hostname in SAMPLE_SITE_HOSTS
 
 
 @app.post("/api/scans", status_code=201)
 def create_scan(body: ScanIn) -> dict:
+    from . import workspace
+
     try:
         url = check_url(body.url)
     except UnsafeURL as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    repo_url = (body.repo_url or "").strip() or None
+    if repo_url and not workspace.is_sample(repo_url):
+        try:
+            workspace.parse_repo_url(repo_url)  # say so now, not after the crawl
+        except workspace.WorkspaceError as exc:
+            raise HTTPException(400, str(exc)) from exc
     with session_scope() as s:
         if MAX_ACTIVE_SCANS:
+            _one_at_a_time(s, "scans")
             active = s.scalar(select(func.count()).select_from(Scan).where(Scan.status.in_(("queued", "crawling"))))
             if active >= MAX_ACTIVE_SCANS:
                 raise HTTPException(429, f"{active} scans are already running on this demo. Try again in a minute.")
         scan = Scan(
             target_url=url,
             origin=origin_of(url),
-            repo_url=body.repo_url,
+            repo_url=repo_url,
             max_pages=min(body.max_pages, MAX_PAGES_LIMIT),
-            label=body.label,
+            label=(body.label or "").replace("\x00", "").strip() or None,
         )
         s.add(scan)
         s.flush()
@@ -86,7 +124,12 @@ def create_scan(body: ScanIn) -> dict:
         s.add(page)
         s.flush()
         page_id, summary = page.id, _scan_summary(scan)
-    scan_page_task.delay(page_id)
+    try:
+        _enqueue(scan_page_task, page_id)
+    except HTTPException:
+        with session_scope() as s:
+            s.delete(s.get(Scan, summary["id"]))
+        raise
     return summary
 
 
@@ -102,11 +145,16 @@ def list_scans() -> list[dict]:
                 .group_by(Finding.scan_id)
             ).all()
         ) if scans else {}
+        pages: dict[str, dict] = defaultdict(dict)
+        for scan_id, status, n in s.execute(
+            select(Page.scan_id, Page.status, func.count())
+            .where(Page.scan_id.in_([sc.id for sc in scans])).group_by(Page.scan_id, Page.status)
+        ):
+            pages[scan_id][status] = n
         out = []
         for scan in scans:
             item = _scan_summary(scan)
-            counts = Counter(p.status for p in scan.pages)
-            item["pages"] = dict(counts)
+            item["pages"] = pages.get(scan.id, {})
             item["violations"] = violations.get(scan.id, 0)
             out.append(item)
         return out
@@ -150,19 +198,30 @@ def get_scan(scan_id: str) -> dict:
         if scan is None:
             raise HTTPException(404, "scan not found")
         pages = s.scalars(select(Page).where(Page.scan_id == scan_id).order_by(Page.id)).all()
-        findings = s.scalars(select(Finding).where(Finding.scan_id == scan_id)).all()
-        by_kind = Counter(f.kind for f in findings)
-        by_impact = Counter(f.impact for f in findings if f.kind == "violation")
-        interaction_only = sum(1 for f in findings if f.state == "interaction")
+        # Counted in the database: the dashboard asks every second, and a large scan has thousands
+        # of findings with their HTML.
+        counts = s.execute(
+            select(Finding.kind, Finding.impact, func.count(),
+                   func.sum(case((Finding.state == "interaction", 1), else_=0)))
+            .where(Finding.scan_id == scan_id).group_by(Finding.kind, Finding.impact)
+        ).all()
+        rules = s.scalar(select(func.count(Finding.rule_id.distinct()))
+                         .where(Finding.scan_id == scan_id, Finding.kind == "violation"))
+        by_kind: Counter = Counter()
+        for kind, _, n, _ in counts:
+            by_kind[kind] += n
         return {
             **_scan_summary(scan),
+            # Why a scan failed: the first page's error, since nothing else was reached.
+            "error": next((p.error for p in pages if p.error), None) if scan.status == "failed" else None,
+            "is_sample": _is_sample_scan(scan),
             "metrics": _metrics(scan, pages),
             "findings": {
-                "violations": by_kind.get("violation", 0),
-                "needs_review": by_kind.get("review", 0),
-                "interaction_only": interaction_only,
-                "by_impact": dict(by_impact),
-                "rules": len({f.rule_id for f in findings if f.kind == "violation"}),
+                "violations": by_kind["violation"],
+                "needs_review": by_kind["review"],
+                "interaction_only": sum(int(n) for *_, n in counts),
+                "by_impact": {impact: n for kind, impact, n, _ in counts if kind == "violation"},
+                "rules": rules,
             },
             "pages": [
                 {
@@ -234,6 +293,8 @@ def cancel_scan(scan_id: str) -> dict:
             raise HTTPException(404, "scan not found")
         if scan.status in ("queued", "crawling"):
             scan.status = "cancelled"
+            scan.finished_at = utcnow()
+            s.execute(update(Page).where(Page.scan_id == scan_id, Page.status == "queued").values(status="cancelled"))
         return _scan_summary(scan)
 
 
@@ -251,7 +312,7 @@ def workers() -> list[dict]:
 
 
 class RemediationIn(BaseModel):
-    repo_url: str | None = None
+    repo_url: str | None = Field(default=None, max_length=500)
 
 
 def _rc_out(rc: RootCause) -> dict:
@@ -306,15 +367,42 @@ def start_remediation(scan_id: str, body: RemediationIn) -> dict:
             raise HTTPException(404, "scan not found")
         if scan.status != "done":
             raise HTTPException(409, "wait for the scan to finish")
-        repo_url = body.repo_url or scan.repo_url
-        if PUBLIC_DEMO and not workspace.is_sample(repo_url) and repo_url.strip() not in DEMO_REPOS:
+        repo_url = (body.repo_url or "").strip() or scan.repo_url
+        if workspace.is_sample(repo_url):
+            # Fixing the shop's code with another site's pages would report numbers about neither.
+            if not _is_sample_scan(scan):
+                raise HTTPException(
+                    403 if PUBLIC_DEMO else 400,
+                    "This public demo fixes only the bundled sample site. Scan http://sample-site:4173/ to see fixes, "
+                    "or run A11yPilot yourself to fix your own site." if PUBLIC_DEMO else
+                    "Fixes need the site's source code: give the repository this site is built from.")
+        else:
+            try:
+                workspace.parse_repo_url(repo_url)
+            except workspace.WorkspaceError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        if PUBLIC_DEMO and not workspace.is_sample(repo_url) and repo_url not in DEMO_REPOS:
             raise HTTPException(403, "This public demo fixes only the bundled sample site, because building a "
                                      "repository runs its code. Run A11yPilot yourself to fix your own repository.")
+        _one_at_a_time(s, "runs")
+        unfinished = RemediationRun.stage.not_in(("done", "failed"))
+        current = s.scalars(select(RemediationRun).where(RemediationRun.scan_id == scan_id, unfinished)).first()
+        if current is not None:
+            return _run_out(current, with_causes=False)  # a double click, or a second visitor: show the same run
+        if MAX_ACTIVE_RUNS:
+            active = s.scalar(select(func.count()).select_from(RemediationRun).where(unfinished))
+            if active >= MAX_ACTIVE_RUNS:
+                raise HTTPException(429, f"{active} fix runs are already waiting on this demo. Try again in a few minutes.")
         run = RemediationRun(scan_id=scan_id, repo_url=repo_url, events=[], stats={})
         s.add(run)
         s.flush()
         out = _run_out(run, with_causes=False)
-    remediate_task.delay(out["id"])
+    try:
+        _enqueue(remediate_task, out["id"])
+    except HTTPException:
+        with session_scope() as s:
+            s.delete(s.get(RemediationRun, out["id"]))
+        raise
     return out
 
 
@@ -380,7 +468,8 @@ def download_patch(run_id: str, include: str = "accepted") -> PlainTextResponse:
         files = {e["file"] for rc in chosen for e in rc.edits}
         sources = {f: ws.read(f) for f in files}
         patched, skipped = overlay(chosen, sources)
-        body = "".join(unified(f, sources[f], patched[f]) for f in sorted(patched))
+        # Built from the files' own line endings, or `git apply` would refuse a CRLF file.
+        body = "".join(unified(f, ws.native(f, sources[f]), ws.native(f, patched[f])) for f in sorted(patched))
         header = "".join(f"# {rc.id}: {rc.title}\n" for rc in chosen if rc.id not in skipped)
         header += "".join(f"# left out {rc.id}: {rc.title} (it only applies on top of a patch that is not included)\n"
                           for rc in chosen if rc.id in skipped)

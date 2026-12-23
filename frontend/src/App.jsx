@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
-import { useDemo } from './demo.js'
+import { HealthContext, useDemo, useHealth } from './demo.js'
 import { ScanDetail } from './ScanDetail.jsx'
-import { Card, Icon, Logo, StatusBadge, hostOf, timeAgo, useHashRoute, usePoll } from './ui.jsx'
+import { Card, Icon, Logo, Notice, StatusBadge, hostOf, timeAgo, useHashRoute, usePoll } from './ui.jsx'
 
 export default function App() {
   const route = useHashRoute()
   const scanId = route.startsWith('scans/') ? route.slice(6) : null
+  const { data: health } = usePoll(api.health, [], 30000)
 
   // Name the page after what it shows, and move focus to the new view on navigation.
   useEffect(() => {
@@ -16,6 +17,7 @@ export default function App() {
   }, [scanId])
 
   return (
+    <HealthContext.Provider value={health}>
     <div className="flex min-h-screen flex-col text-slate-900">
       <a href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus() }}
         className="sr-only z-50 rounded-md bg-white px-3 py-2 text-sm font-semibold text-indigo-700 shadow focus:not-sr-only focus:fixed focus:left-3 focus:top-3">
@@ -32,7 +34,7 @@ export default function App() {
       </header>
       <DemoNotice />
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 outline-none sm:px-6">
-        {scanId ? <ScanDetail id={scanId} /> : <Home />}
+        {scanId ? <ScanDetail key={scanId} id={scanId} /> : <Home />}
       </main>
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-slate-600 sm:px-6">
@@ -41,6 +43,7 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </HealthContext.Provider>
   )
 }
 
@@ -89,7 +92,7 @@ const STEPS = [
 ]
 
 function Home() {
-  const { data: scans, reload } = usePoll(api.listScans, [], 3000)
+  const { data: scans, error, reload } = usePoll(api.listScans, [], 3000)
   return (
     <div className="space-y-10">
       {/* On small screens the form follows the intro, before the three steps. */}
@@ -121,19 +124,20 @@ function Home() {
             ))}
         </ol>
       </div>
-      <ScanList scans={scans} />
+      <ScanList scans={scans} error={error} />
     </div>
   )
 }
 
-function ScanList({ scans }) {
+function ScanList({ scans, error }) {
   return (
     <Card aria-labelledby="recent-heading">
       <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
         <h2 id="recent-heading" className="font-semibold">Recent scans</h2>
         {scans?.length > 0 && <p className="text-xs text-slate-600">{scans.length} scan{scans.length === 1 ? '' : 's'}</p>}
       </div>
-      {scans == null && <p className="px-5 py-6 text-sm text-slate-600">Loading…</p>}
+      {error && <Notice tone="error" className="m-4">{error.message}</Notice>}
+      {scans == null && !error && <p className="px-5 py-6 text-sm text-slate-600">Loading…</p>}
       {scans?.length === 0 && (
         <div className="px-5 py-10 text-center">
           <p className="font-medium">No scans yet</p>
@@ -174,6 +178,7 @@ function ScanList({ scans }) {
 
 function NewScan({ onCreated }) {
   const demo = useDemo()
+  const maxLimit = useHealth()?.max_pages || 300
   const [url, setUrl] = useState('http://sample-site:4173/')
   const [repo, setRepo] = useState('')
   const [maxPages, setMaxPages] = useState(50)
@@ -204,7 +209,8 @@ function NewScan({ onCreated }) {
       </div>
       <label className="block text-sm font-medium">
         Website URL
-        <input className={field} type="url" value={url} onChange={(e) => setUrl(e.target.value)} required />
+        <input className={field} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck="false" maxLength="2000"
+          value={url} onChange={(e) => setUrl(e.target.value)} required />
       </label>
       <label className="block text-sm font-medium">
         Source repository <span className="font-normal text-slate-600">(optional, for fixes)</span>
@@ -214,11 +220,11 @@ function NewScan({ onCreated }) {
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm font-medium">
           Max pages
-          <input className={field} type="number" min="1" max="300" value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
+          <input className={field} type="number" min="1" max={maxLimit} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
         </label>
         <label className="block text-sm font-medium">
           Label <span className="font-normal text-slate-600">(optional)</span>
-          <input className={field} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Release 2.1" />
+          <input className={field} maxLength="120" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Release 2.1" />
         </label>
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}

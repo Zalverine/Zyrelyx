@@ -128,7 +128,7 @@ def open_pull_request(run, included: list, left_out: list, ws, token: str,
                                       f"not included; approve that one too or leave this one out ({exc})") from exc
             new_tree = _check(gh.post(f"{repo}/git/trees", json={
                 "base_tree": tree,
-                "tree": [{"path": prefix + f, "mode": "100644", "type": "blob", "content": contents[f]}
+                "tree": [{"path": prefix + f, "mode": "100644", "type": "blob", "content": ws.native(f, contents[f])}
                          for f in touched],
             }), "creating a tree")["sha"]
             commit = _check(gh.post(f"{repo}/git/commits", json={
