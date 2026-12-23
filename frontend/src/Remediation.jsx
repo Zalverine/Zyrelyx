@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { useDemo } from './demo.js'
+import { Badge, Icon, Stat } from './ui.jsx'
 
 const STAGES = [
   { id: 'analysis', label: 'Analysis', match: ['queued', 'preparing', 'baseline', 'analysing'], hint: 'instrumented build, re-scan' },
@@ -10,23 +11,22 @@ const STAGES = [
 ]
 
 const TIER = {
-  safe: { label: 'Applied automatically', badge: 'bg-emerald-100 text-emerald-800', blurb: 'Computed fixes that passed verification.' },
-  approve: { label: 'Waiting for your approval', badge: 'bg-amber-100 text-amber-900', blurb: 'Verified patches that change words people will hear or page structure.' },
-  human: { label: 'Needs a person', badge: 'bg-violet-100 text-violet-800', blurb: 'No verified automatic fix: the explanation says what to do.' },
+  safe: { label: 'Applied automatically', icon: 'check', tint: 'bg-emerald-50 text-emerald-700', blurb: 'Computed fixes that passed verification.' },
+  approve: { label: 'Waiting for your approval', icon: 'user', tint: 'bg-amber-50 text-amber-800', blurb: 'Verified patches that change words people will hear or page structure.' },
+  human: { label: 'Needs a person', icon: 'doc', tint: 'bg-violet-50 text-violet-700', blurb: 'No verified automatic fix: the explanation says what to do.' },
 }
 
 const STATUS = {
-  verified: 'bg-emerald-600 text-white',
-  partial: 'bg-emerald-100 text-emerald-900',
-  rejected: 'bg-red-100 text-red-800',
-  proposed: 'bg-slate-200 text-slate-800',
-  no_patch: 'bg-slate-100 text-slate-700',
-  pending: 'bg-slate-100 text-slate-700',
+  verified: 'bg-emerald-700 text-white ring-emerald-700',
+  partial: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  rejected: 'bg-red-50 text-red-800 ring-red-200',
+  proposed: 'bg-slate-100 text-slate-800 ring-slate-300',
+  no_patch: 'bg-slate-100 text-slate-700 ring-slate-200',
+  pending: 'bg-slate-100 text-slate-700 ring-slate-200',
 }
 
-function Badge({ children, className = '' }) {
-  return <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${className}`}>{children}</span>
-}
+const btnPrimary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60'
+const btnSecondary = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50'
 
 export function RemediationPanel({ scan }) {
   const [runs, setRuns] = useState([])
@@ -53,27 +53,32 @@ export function RemediationPanel({ scan }) {
   const latest = runs[0]
   const demo = useDemo()
   return (
-    <section aria-labelledby="fix-heading" className="space-y-4 rounded-xl border border-indigo-200 bg-white p-5">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 id="fix-heading" className="font-semibold">Fix and verify</h2>
-          <p className="text-sm text-slate-600">
-            Four agents trace each failure to its source line, group them by root cause, write patches and prove them by rebuilding and re-scanning.
-          </p>
+    <section aria-labelledby="fix-heading" className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-end gap-4 border-b border-indigo-100 bg-gradient-to-r from-indigo-50 to-white px-6 py-5">
+        <div className="flex min-w-0 flex-1 gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm"><Icon name="shield" className="h-5 w-5" /></span>
+          <div className="min-w-0">
+            <h2 id="fix-heading" className="text-lg font-semibold">Fix and verify</h2>
+            <p className="max-w-2xl text-sm text-slate-600">
+              Four agents trace each failure to its source line, group them by root cause, write patches and prove them by rebuilding and re-scanning.
+            </p>
+          </div>
         </div>
         <label className="text-sm font-medium">
           Source repository
           <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
             placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
-            className="mt-1 block w-72 rounded-md border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50" />
+            className="mt-1.5 block w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50" />
         </label>
-        <button onClick={start} disabled={busy || scan.status !== 'done'}
-          className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+        <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
           {busy ? 'Starting…' : latest ? 'Run again' : 'Find root causes and fix'}
         </button>
       </div>
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {latest && <RunView key={latest.id} id={latest.id} />}
+      {error && <p role="alert" className="mx-6 mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      {!latest && !error && (
+        <p className="px-6 py-5 text-sm text-slate-600">No fix run yet for this scan.</p>
+      )}
+      {latest && <div className="p-6"><RunView key={latest.id} id={latest.id} /></div>}
     </section>
   )
 }
@@ -120,50 +125,53 @@ function RunView({ id }) {
   const rejected = causes.filter((rc) => rc.status === 'rejected').length
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <Pipeline stage={run.stage} />
-      {run.stage === 'failed' && <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-800">Run failed: {run.error}</p>}
+      {run.stage === 'failed' && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">Run failed: {run.error}</p>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Stat label="Violations" value={v ? `${v.violations_before} → ${v.violations_after}` : b ? b.violations : null}
-          hint={v ? 'before → after, measured by re-scan' : 'on the instrumented build'} />
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,2fr)]">
+        <BeforeAfter v={v} b={b} />
+        <dl className="grid grid-cols-2 content-center gap-x-4 gap-y-5 rounded-xl border border-slate-200 p-5 sm:grid-cols-4">
         <Stat label="Traced to source" value={b ? `${Math.round((b.mapped_to_source / Math.max(b.violations, 1)) * 100)}%` : null}
           hint={b ? `${b.mapped_to_source} of ${b.violations}` : null} />
         <Stat label="Root causes" value={causes.length || null} hint={causes.length ? `from ${b?.violations ?? '?'} violations` : null} />
         <Stat label="Patches verified" value={v ? verified : null} hint={v ? `${rejected} rejected · ${v.rounds} build round${v.rounds === 1 ? '' : 's'}` : null} />
         <Stat label="Model calls" value={m ? m.calls : null}
           hint={m ? (m.configured?.length ? `${m.cached} cached · ${m.configured.join(' → ')}` : 'no model key set') : null} />
+        </dl>
       </div>
 
       {run.stage === 'done' && (
         <div className="flex flex-wrap items-center gap-2">
+          <a className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-700" href={api.patchUrl(id)}>
+            <Icon name="download" /> Download patch (applied + approved)
+          </a>
+          <a className={btnSecondary} href={api.patchUrl(id, 'verified')}>
+            <Icon name="download" /> Download every verified patch
+          </a>
           <PullRequestButton run={run} onDone={refresh} />
-          <a className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700" href={api.patchUrl(id)}>
-            Download patch (applied + approved)
-          </a>
-          <a className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" href={api.patchUrl(id, 'verified')}>
-            Download every verified patch
-          </a>
         </div>
       )}
 
       {['safe', 'approve', 'human'].map((tier) => byTier[tier].length > 0 && (
-        <div key={tier} className="space-y-2">
-          <h3 className="text-sm font-semibold">
-            {TIER[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length}) · {TIER[tier].blurb}</span>
-          </h3>
-          <ul className="space-y-2">
-            {byTier[tier].map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} onChange={refresh} />)}
-          </ul>
+        <div key={tier} className="space-y-3">
+          <div className="flex items-center gap-3">
+            <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${TIER[tier].tint}`}><Icon name={TIER[tier].icon} /></span>
+            <div>
+              <h3 className="text-sm font-semibold">{TIER[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length})</span></h3>
+              <p className="text-xs text-slate-600">{TIER[tier].blurb}</p>
+            </div>
+          </div>
+          <TierList causes={byTier[tier]} mergedInto={mergedInto} onChange={refresh} />
         </div>
       ))}
 
       <div>
-        <button className="text-sm text-indigo-700 underline" onClick={() => setShowLog(!showLog)} aria-expanded={showLog}>
+        <button className="text-sm font-medium text-indigo-700 underline underline-offset-2 hover:text-indigo-900" onClick={() => setShowLog(!showLog)} aria-expanded={showLog}>
           {showLog ? 'Hide' : 'Show'} agent log ({run.events.length})
         </button>
         {showLog && (
-          <ol className="mt-2 space-y-1 rounded bg-slate-900 p-3 font-mono text-xs text-slate-100">
+          <ol className="mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
             {run.events.map((e, i) => (
               <li key={i}><span className="text-slate-400">{e.t != null ? `${e.t.toFixed(1)}s` : '–'}</span> <span className="text-indigo-300">{e.stage}</span> {e.msg}</li>
             ))}
@@ -171,6 +179,25 @@ function RunView({ id }) {
         )}
       </div>
     </div>
+  )
+}
+
+// Long lists show the first few causes, largest first, with a button for the rest.
+function TierList({ causes, mergedInto, onChange }) {
+  const [all, setAll] = useState(false)
+  const LIMIT = 5
+  const shown = all ? causes : causes.slice(0, LIMIT)
+  return (
+    <>
+      <ul className="space-y-2">
+        {shown.map((rc) => <RootCauseCard key={rc.id} rc={rc} also={mergedInto[rc.id] || []} onChange={onChange} />)}
+      </ul>
+      {causes.length > LIMIT && (
+        <button onClick={() => setAll(!all)} aria-expanded={all} className={btnSecondary}>
+          {all ? 'Show fewer' : `Show all ${causes.length}`}
+        </button>
+      )}
+    </>
   )
 }
 
@@ -182,12 +209,15 @@ function PullRequestButton({ run, onDone }) {
   if (pr) {
     return (
       <a href={pr.url} target="_blank" rel="noreferrer"
-        className="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+        className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
         View pull request #{pr.number} ({pr.commits.length} commits)
       </a>
     )
   }
   const github = source?.host === 'github.com'
+  if (!github) {
+    return <p className="text-xs text-slate-600">Run against a GitHub repository to open a pull request.</p>
+  }
   async function open() {
     setBusy(true)
     setError(null)
@@ -195,12 +225,11 @@ function PullRequestButton({ run, onDone }) {
   }
   return (
     <>
-      <button onClick={open} disabled={busy || !github}
-        title={github ? 'One commit per accepted root cause' : 'Run against a GitHub repository to open a pull request'}
-        className="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
-        {busy ? 'Opening…' : 'Open pull request'}
+      <button onClick={open} disabled={busy} title="One commit per accepted root cause"
+        className={btnPrimary}>
+        <Icon name="code" /> {busy ? 'Opening…' : 'Open pull request'}
       </button>
-      {error && <span role="alert" className="text-sm text-red-700">{error}</span>}
+      {error && <span role="alert" className="text-sm text-red-800">{error}</span>}
     </>
   )
 }
@@ -209,21 +238,31 @@ function Pipeline({ stage }) {
   const idx = STAGES.findIndex((s) => s.match.includes(stage))
   const done = stage === 'done'
   return (
-    <ol className="grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="Agent pipeline">
+    <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Agent pipeline">
       {STAGES.map((s, i) => {
         const state = done || i < idx ? 'done' : i === idx ? (stage === 'failed' ? 'failed' : 'active') : 'waiting'
-        const style = {
-          done: 'border-emerald-300 bg-emerald-50',
-          active: 'border-indigo-400 bg-indigo-50 ring-2 ring-indigo-200',
-          failed: 'border-red-300 bg-red-50',
+        const box = {
+          done: 'border-emerald-200 bg-emerald-50/60',
+          active: 'border-indigo-300 bg-indigo-50 ring-2 ring-indigo-200',
+          failed: 'border-red-200 bg-red-50',
           waiting: 'border-slate-200 bg-white',
         }[state]
+        const dot = {
+          done: 'bg-emerald-700 text-white',
+          active: 'bg-indigo-600 text-white',
+          failed: 'bg-red-700 text-white',
+          waiting: 'bg-slate-100 text-slate-700',
+        }[state]
+        const word = { done: 'done', active: 'running', failed: 'failed', waiting: 'waiting' }[state]
         return (
-          <li key={s.id} className={`rounded-lg border p-3 ${style}`} aria-current={state === 'active' ? 'step' : undefined}>
-            <div className="text-sm font-semibold">
-              {state === 'done' ? '✓ ' : state === 'active' ? '● ' : ''}{s.label} agent
-            </div>
-            <div className="text-xs text-slate-600">{s.hint}</div>
+          <li key={s.id} className={`flex items-start gap-3 rounded-xl border p-3 ${box}`} aria-current={state === 'active' ? 'step' : undefined}>
+            <span aria-hidden="true" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${dot}`}>
+              {state === 'done' ? <Icon name="check" className="h-4 w-4" /> : state === 'active' ? <span className="h-2 w-2 animate-pulse rounded-full bg-white motion-reduce:animate-none" /> : i + 1}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold">{s.label} agent<span className="sr-only">: {word}</span></span>
+              <span className="block text-xs text-slate-600">{s.hint}</span>
+            </span>
           </li>
         )
       })}
@@ -231,12 +270,37 @@ function Pipeline({ stage }) {
   )
 }
 
-function Stat({ label, value, hint }) {
+// Before and after counts from the verification re-scan; nothing here is estimated.
+function BeforeAfter({ v, b }) {
+  if (!v) {
+    return (
+      <div className="rounded-xl border border-slate-200 p-5">
+        <p className="text-xs font-medium text-slate-600">Violations on the instrumented build</p>
+        <p className="mt-1 text-3xl font-bold tabular-nums">{b ? b.violations.toLocaleString() : '–'}</p>
+        <p className="mt-1 text-xs text-slate-600">The after count appears once verification re-scans the patched build.</p>
+      </div>
+    )
+  }
+  const before = v.violations_before
+  const after = v.violations_after
+  const pct = before ? Math.round(((before - after) / before) * 100) : 0
   return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <div className="text-xs font-medium uppercase tracking-wide text-slate-600">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">{value ?? '–'}</div>
-      {hint && <div className="text-xs text-slate-600">{hint}</div>}
+    <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-5">
+      <p className="text-xs font-medium text-slate-700">Violations, measured by re-scan</p>
+      <p className="mt-1 flex items-baseline gap-2 tabular-nums">
+        <span className="text-2xl font-semibold text-slate-600"><span className="sr-only">from </span>{before.toLocaleString()}</span>
+        <Icon name="arrowRight" className="h-5 w-5 self-center text-slate-500" />
+        <span className="text-4xl font-bold tracking-tight text-slate-900"><span className="sr-only">to </span>{after.toLocaleString()}</span>
+      </p>
+      {before > 0 && (
+        <>
+          <p className="mt-1 text-sm font-semibold text-emerald-800">{pct}% fewer</p>
+          <div className="mt-3 space-y-1.5" aria-hidden="true">
+            <div className="h-2 rounded-full bg-slate-300" />
+            <div className="h-2 rounded-full bg-emerald-600" style={{ width: `${Math.max((after / before) * 100, after ? 1 : 0)}%` }} />
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -251,7 +315,7 @@ function RootCauseCard({ rc, also = [], onChange }) {
   const ver = rc.verification || {}
   const canDecide = rc.tier === 'approve' && ['verified', 'partial'].includes(rc.status)
   return (
-    <li className="rounded-lg border border-slate-200">
+    <li className="overflow-hidden rounded-xl border border-slate-200">
       <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50">
         <Badge className={STATUS[rc.status] || STATUS.pending}>{rc.status.replace('_', ' ')}</Badge>
         <span className="min-w-0 flex-1">
@@ -264,15 +328,15 @@ function RootCauseCard({ rc, also = [], onChange }) {
             {also.length > 0 && ` · also fixes ${also.length} other root cause${also.length > 1 ? 's' : ''}`}
           </span>
         </span>
-        <span aria-hidden="true" className="text-slate-500">{open ? '−' : '+'}</span>
+        <span aria-hidden="true" className={`mt-0.5 text-slate-500 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}><Icon name="chevron" /></span>
       </button>
       {open && (
-        <div className="space-y-3 border-t border-slate-100 px-4 py-3 text-sm">
-          {rc.explanation && <p>{rc.explanation}</p>}
-          {rc.question && <p className="rounded bg-violet-50 p-2 text-violet-900"><b>Question:</b> {rc.question}</p>}
-          {ver.reason && <p className="rounded bg-red-50 p-2 text-red-800"><b>Rejected:</b> {ver.reason}</p>}
+        <div className="space-y-3 border-t border-slate-100 bg-slate-50/50 px-4 py-4 text-sm">
+          {rc.explanation && <p className="leading-6 text-slate-800">{rc.explanation}</p>}
+          {rc.question && <p className="rounded-lg bg-violet-50 p-3 text-violet-900"><b>Question:</b> {rc.question}</p>}
+          {ver.reason && <p className="rounded-lg bg-red-50 p-3 text-red-800"><b>Rejected:</b> {ver.reason}</p>}
           {also.length > 0 && (
-            <div className="rounded bg-slate-50 p-2 text-xs text-slate-700">
+            <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
               <b>Also fixes</b> (counted in the re-scan above):
               <ul className="mt-1 list-disc pl-5">
                 {also.map((o) => <li key={o.id}>{o.title} · {o.finding_count} failure{o.finding_count === 1 ? '' : 's'}</li>)}
@@ -289,14 +353,14 @@ function RootCauseCard({ rc, also = [], onChange }) {
           {!rc.diff && rc.samples?.length > 0 && (
             <div className="space-y-1">
               {rc.samples.slice(0, 3).map((s, i) => (
-                <pre key={i} className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2 font-mono text-xs">{s.page} · {s.html}</pre>
+                <pre key={i} className="overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-slate-200 bg-white p-2 font-mono text-xs">{s.page} · {s.html}</pre>
               ))}
             </div>
           )}
           {canDecide && (
             <div className="flex gap-2">
-              <button disabled={busy} onClick={() => decide('approved')} className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Approve patch</button>
-              <button disabled={busy} onClick={() => decide('rejected')} className="rounded border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-100">Reject</button>
+              <button disabled={busy} onClick={() => decide('approved')} className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800">Approve patch</button>
+              <button disabled={busy} onClick={() => decide('rejected')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100">Reject</button>
               {rc.decision && <button disabled={busy} onClick={() => decide('reset')} className="text-xs text-slate-600 underline">Undo</button>}
             </div>
           )}
@@ -308,12 +372,12 @@ function RootCauseCard({ rc, also = [], onChange }) {
 
 function Diff({ text }) {
   return (
-    <pre className="max-h-80 overflow-auto rounded border border-slate-200 bg-slate-50 p-2 font-mono text-xs leading-5">
+    <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
       {text.split('\n').map((line, i) => {
         const cls = line.startsWith('+') && !line.startsWith('+++') ? 'bg-emerald-100 text-emerald-900'
           : line.startsWith('-') && !line.startsWith('---') ? 'bg-red-100 text-red-900'
           : line.startsWith('@@') ? 'text-indigo-700' : 'text-slate-700'
-        return <div key={i} className={cls}>{line || ' '}</div>
+        return <div key={i} className={`px-3 ${cls}`}>{line || ' '}</div>
       })}
     </pre>
   )

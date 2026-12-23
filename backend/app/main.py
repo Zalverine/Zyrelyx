@@ -94,11 +94,20 @@ def create_scan(body: ScanIn) -> dict:
 def list_scans() -> list[dict]:
     with session_scope() as s:
         scans = s.scalars(select(Scan).order_by(Scan.created_at.desc()).limit(50)).all()
+        # Violation count per scan, in one grouped query, for the scan list.
+        violations = dict(
+            s.execute(
+                select(Finding.scan_id, func.count())
+                .where(Finding.scan_id.in_([sc.id for sc in scans]), Finding.kind == "violation")
+                .group_by(Finding.scan_id)
+            ).all()
+        ) if scans else {}
         out = []
         for scan in scans:
             item = _scan_summary(scan)
             counts = Counter(p.status for p in scan.pages)
             item["pages"] = dict(counts)
+            item["violations"] = violations.get(scan.id, 0)
             out.append(item)
         return out
 
