@@ -76,6 +76,7 @@ flowchart LR
         A --> C --> F --> V
         V -->|reject the patch at fault,<br/>until a round is clean| V
     end
+    RQ <-->|source in,<br/>built site out| B[Builder<br/>no network, no keys]
     R --> A
     F <-->|JSON, cached| LLM[Model gateway<br/>Gemini → Groq → OpenRouter]
     V -->|verified patches| PG
@@ -87,6 +88,7 @@ flowchart LR
 | `api` | `backend/app/main.py` | Validates input, enqueues work, serves results, exports patches, opens pull requests |
 | `worker` × N | `tasks.py`, `scanner.py` | Scans one page per job; holds one Chromium |
 | `remediator` | `agents.py`, `workspace.py`, `llm.py` | Runs fix runs, one at a time; also runs the scheduler for the stale-page reaper |
+| `builder` | `builder.py` | Installs and builds the project under repair, with no network and no keys |
 | `frontend` | `frontend/src` | Dashboard, served by nginx |
 | `sample-site` | `sample-site/` | BrightCart, a shop with deliberate accessibility defects |
 
@@ -107,6 +109,11 @@ One Celery job scans one page.
 5. Lock the scan row, save the findings, and insert new same-origin links up to `max_pages`. A
    unique constraint on (scan, URL) removes duplicates.
 6. Enqueue the new pages. When no page is queued or running, the scan is done.
+
+**Sharing the workers.** Each page job has a queue priority set by its place in its own scan. The
+first page of every scan goes first, then every scan's next few pages, and so on, so a new small scan
+is not stuck behind a large one. Once two pages of a scan have each taken over 10 s, its other pages
+wait until no other scan needs a worker, and they get one try instead of three.
 
 Every worker takes the scan-row lock first and in the same mode (`FOR NO KEY UPDATE`). An
 earlier version took it after inserting findings, and workers saving at the same moment could
@@ -234,8 +241,9 @@ gone). If no clean round is reached in time, no patch is accepted.
 
 Accepted patches download as one unified diff for `git apply`. They can also be opened as a GitHub
 pull request, with one commit per root cause on top of the exact commit that was analysed, so a
-reviewer can drop a single fix. The pull request path is tested against a fake GitHub API and is
-switched off on the public demo.
+reviewer can drop a single fix. A patch written on top of one that was not accepted is left out and
+named. The pull request path is tested end to end against a local stand-in for the GitHub API over
+real Git repositories. It has not been used on github.com, and it is switched off on the public demo.
 
 ---
 
@@ -250,7 +258,8 @@ switched off on the public demo.
   key, is skipped for an hour.
 - **Cache.** Answers are stored under a hash of the system prompt, prompt and images. Repeating a
   run on unchanged code needs no new calls.
-- **Pacing and budgets.** Calls to a provider are spaced out. A run stops asking after 15 minutes
+- **Pacing and budgets.** Calls to a provider are spaced out. One question starts no new request
+  after 150 s, so models that hang cannot hold the fix worker. A run stops asking after 15 minutes
   of model time or three failed files in a row, and lists the skipped files.
 - **Log.** Model requests are written to `llm_calls` with provider, model, latency, cache hit and
   error.
@@ -321,11 +330,11 @@ reads them to build patch files. Dashboard metrics are computed from the timesta
 
 | Failure | What happens |
 |---|---|
-| Browser worker killed mid-page | The job was not acknowledged, so Redis gives it to another worker after 40 s. Findings from the lost attempt are deleted first. A reaper also requeues pages left `running` for 90 s |
+| Browser worker killed mid-page | The job was not acknowledged, so Redis gives it to another worker once a 40 s timeout has passed; workers look for such jobs about every 10 s. Findings from the lost attempt are deleted first. A reaper also requeues pages left `running` for 90 s |
 | Worker dies after saving a page, before enqueuing its links | The reaper requeues pages that wait 2 minutes while the queue is empty |
 | A page that kills its worker every time | Given up after 3 attempts |
 | The same page delivered twice | A page already `done` is skipped |
-| Page error or timeout | Up to 3 attempts with growing delays, then marked `failed` with a readable reason; the crawl carries on |
+| Page error or timeout | Up to 3 attempts with growing delays (one on a site with very slow pages), then marked `failed` with a readable reason; the crawl carries on |
 | A page script that never ends, or a Chromium crash | That browser is killed and replaced; the worker carries on |
 | Error pages (403, 404, 500) | Recorded as failed pages, not scored as the site. A scan that read no page is `failed`, not "0 violations" |
 | Database deadlock while saving | The transaction rolls back and is tried up to 3 times |
@@ -334,6 +343,8 @@ reads them to build patch files. Dashboard metrics are computed from the timesta
 | Unusable model answer | An answer in the wrong shape goes to the next model and is not cached. An edit whose target is missing or ambiguous is never applied |
 | A patch breaks the build or a page, or adds failures | That patch is rejected and the others are verified without it |
 | Fix run raises an error | The run is marked `failed` with the reason; scan results are untouched |
+| A waiting fix run is delivered twice | It runs once: a run that has left `queued` is not started again |
+| The build container is missing or restarts | The run is marked `failed`. It never falls back to building in the fix worker |
 | Fix worker restarts mid-run | The run is marked `failed`, so it can be started again |
 
 In a real Gemini run on Dec 6, one patch left a `<label>` unclosed and broke the build, and another
@@ -353,20 +364,26 @@ cached model answers are reused.
   target. The bundled shop is on an allow-list.
 - **Isolation.** Containers for the workers run as a non-root user with memory and CPU limits.
   Each page gets a fresh browser context. Browser workers are given no keys.
-- **Code under repair.** Building a project runs its code. This happens only in the fix worker,
-  with install scripts disabled, time limits, and an environment with the keys removed. The worker
-  process also blocks other processes of the same user from reading its environment.
+- **Code under repair.** Installing and building a project runs its code. This happens only in the
+  `builder` container (`backend/app/builder.py`), which has no network interface, no keys, no access
+  to other runs' files, a read-only root file system, and a separate user for project code. Source
+  goes in and the built site comes out as tar files over a Unix socket, and links in the result are
+  dropped. npm downloads leave through the same guard as the scanner, with no private host allowed.
+  Install scripts are off, steps have time limits, and whatever a step leaves running is killed.
 - **Model output.** The model has no tools and cannot choose files or run commands. Page HTML and
   source code reach it as data, and its edits go through the checks in section 4.
 - **Public demo.** Fixes run only on the bundled shop, pull requests are off, scans are capped at
-  100 pages, and there are limits of 4 running scans and 3 unfinished fix runs. Only the browser
+  100 pages, and there are limits of 20 unfinished scans and 5 unfinished fix runs in total, and of 2
+  scans and 1 fix run per visitor. Only the browser
   that started a scan or fix run can cancel it or decide on its patches. The browser keeps a random
   id and the database stores only its hash.
 
 **Known limits**
 
-- The build is not in its own container and can reach Postgres and Redis. Do not repair
-  repositories you do not trust. This is why the public demo accepts only its own shop.
+- The build container shares the host's kernel, and project code can reach the public internet
+  through the guard, because npm needs it. The public demo therefore still repairs only its own shop.
+- Chromium runs without its own sandbox inside the worker containers, which can reach Postgres and
+  Redis. A page with a working Chromium exploit could reach them too.
 - There are no user accounts. The browser id above is not a login: anyone with the demo link can
   start scans and read every result, and clearing the browser's storage gives up control of a run.
 
@@ -393,6 +410,13 @@ duplicate any.
 
 **Kill test.** With 4 workers, one was killed in the middle of a page. Another worker picked the
 page up 37.5 s later. The crawl finished 212 pages with none failed and the same 9,594 violations.
+That time depended on luck, because workers then looked for lost jobs only every 100 s; about 75 s
+was seen once later. They now look about every 10 s. In two later tests, a small scan finished 50 and
+51 s after a worker was killed.
+
+**Many visitors.** With 15 simulated visitors on the demo limits, no scan was refused and everyone's
+first result came within 3 s. This ran on a 4-CPU cloud machine without Docker, not on the laptop that
+hosts the demo. Finishing every scan still takes as long as the pages take.
 
 **Where it stops.** From 4 to 8 workers, the time per page rises 40% while the workers use about
 4.9 of their 8 CPUs, so their own CPU is not the limit. The single sample-site server, Postgres
@@ -418,7 +442,7 @@ See [deploy/README.md](deploy/README.md) and [deploy/LAPTOP.md](deploy/LAPTOP.md
 
 ## 11. Not built yet
 
-- A throwaway build container with no keys and no access to the internal network.
+- Stronger isolation for builds and for Chromium than a shared kernel gives.
 - Resuming a fix run from its last stage, and several fix workers at once.
 - Source mapping beyond Vite and React JSX: Next.js, Vue, Svelte, server-rendered templates.
 - A GitHub Action that scans a preview build and reports only new failures.

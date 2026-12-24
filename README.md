@@ -33,12 +33,12 @@ and lists the rest for a person. To run everything yourself, see [Run it](#run-i
 | Discover: distributed crawl, axe-core scan, interaction-dependent issues | Working |
 | Live dashboard with measured crawl metrics | Working |
 | Worker failure recovery (late acks, job reclaim) | Working |
-| Source mapping: every finding traced to a file and line | Working |
+| Source mapping: findings traced to a file and line (95% on the sample shop) | Working |
 | Understand: root-cause clustering (design tokens, components, page shells) | Working |
 | Plan and execute: computed fixes plus model patches, in three tiers | Working |
 | Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
 | Patch download (`git apply`) | Working |
-| Pull request on the source repo, one commit per accepted root cause | Built; tested against a fake GitHub API, off on the demo |
+| Pull request on the source repo, one commit per accepted root cause | Built; tested end to end against a local stand-in for GitHub, not on github.com; off on the demo |
 | Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
 | Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | [Live](https://zalver.tailf6df42.ts.net) |
 
@@ -63,7 +63,9 @@ React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findin
 - **Failure recovery.** Jobs are acknowledged only after they finish
   (`acks_late`), so if a worker dies mid-page, Redis hands the job to another worker after
   the visibility timeout (40 s). Retries clear the previous attempt's findings so nothing is
-  double counted. Failing pages are retried up to 3 times with backoff.
+  double counted. Failing pages are tried up to 3 times with backoff.
+- **Fair sharing.** Scans share the workers through queue priorities: every scan's first pages go
+  before anyone's later ones, and a site with very slow pages steps back until others are served.
 - **Measured metrics only.** Throughput, page latency, queue wait, retries and per-worker
   counts are computed from recorded timestamps in Postgres.
 - **Untrusted input.** The browser has no direct network access. Every connection, including
@@ -110,11 +112,14 @@ model can also say so itself (`fixed_by`). Patches that add a CSS class no style
 the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
-happens only in the remediation worker, as a non-root user with CPU and memory limits,
-with `npm ci --ignore-scripts`, and in a subprocess whose environment has the model and
-GitHub keys removed; the worker also blocks that code from reading its own environment. It is not
-a full sandbox: the build can still reach Postgres and Redis. Only repair repositories you trust;
-the public demo repairs only its own shop.
+happens only in the `builder` container, which has no network, no keys and no access to the
+database, the job queue or other runs' files. The remediation worker sends it the source and
+gets the built site back over a Unix socket. Package downloads pass through the same guard
+as the scanner, so they can reach the public internet and nothing private. Every step ends
+by killing whatever the project left running, and install scripts are off
+(`npm ci --ignore-scripts`). Outside Docker Compose, without `BUILDER_SOCKET`, builds run in
+the worker itself with the keys removed from their environment. The sandbox shares the host's
+kernel, so the public demo still repairs only its own shop.
 
 ## From patch to pull request
 
@@ -125,7 +130,8 @@ The run records the exact commit it analysed. **Open pull request** then creates
 (safe patches plus the ones you approved), each message stating the cause, the fix and
 the verified before/after count, and opens a pull request listing what was fixed and
 what still needs a person. It uses the Git Data API, so nothing is cloned or pushed from
-the server. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
+the server. A patch that builds on one you did not approve is left out and named. This has been
+tested against a local stand-in for GitHub, not on github.com. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
 
 Large sites: pages built from the same template share their source, so verification
 re-scans at most 3 pages per template (`/products/:id`) and 60 pages overall.
@@ -201,6 +207,9 @@ sample-site server, Postgres and the laptop's physical cores; we have not isolat
 middle of a page. Another worker picked that page up 37.5 s later (late acknowledgement,
 40 s Redis visibility timeout). The crawl finished all 212 pages with none failed, and found the
 same 9,594 violations as the undisturbed runs.
+
+That time varied, because workers then looked for lost jobs only every 100 s. They now look about
+every 10 s: in two later tests, a small scan finished 50 and 51 s after a worker was killed.
 
 The crawler has since gained extra safety checks, which made a page about 10% slower in a
 side-by-side test (1.46 s against 1.32 s). The benchmark has not been repeated.
