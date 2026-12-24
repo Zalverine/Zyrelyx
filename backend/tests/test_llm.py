@@ -113,3 +113,19 @@ def test_read_fixes_keeps_what_is_usable():
         with pytest.raises(ValueError):
             read_fixes(bad)
     assert read_fixes({"fixes": []}) == {}
+
+
+def test_models_that_hang_do_not_hold_the_worker(model, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(llm, "_PROVIDERS", [llm.Gemini("gemini", "a,b,c,d,e", "key", True, llm._Pacer(0))])
+
+    def hang(url, **k):
+        model.calls.append(url)
+        now[0] += 45
+        raise httpx.ReadTimeout("no answer")
+
+    monkeypatch.setattr(llm.httpx, "post", hang)
+    with pytest.raises(llm.LLMUnavailable) as exc:
+        llm.complete_json("s", "p")
+    assert exc.value.reason == "busy" and len(model.calls) == 4 and now[0] == 180

@@ -79,7 +79,7 @@ export function RemediationPanel({ scan }) {
         {!unavailable && <label className="text-sm font-medium">
           Source repository
           <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
-            placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
+            placeholder={demo ? 'The demo fixes the bundled shop' : 'sample (bundled) or https://github.com/…'}
             className="mt-1.5 block w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50" />
         </label>}
         {!unavailable && <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
@@ -205,7 +205,7 @@ function RunView({ id }) {
           {showLog ? 'Hide' : 'Show'} agent log ({run.events.length})
         </button>
         {showLog && (
-          <ol className="mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
+          <ol tabIndex={0} aria-label="Agent log" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
             {run.events.map((e, i) => (
               <li key={i}><span className="text-slate-400">{e.t != null ? `${e.t.toFixed(1)}s` : '–'}</span> <span className="text-indigo-300">{e.stage}</span> {e.msg}</li>
             ))}
@@ -422,7 +422,8 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
 
 function Diff({ text }) {
   return (
-    <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
+    // Focusable, because it scrolls: without that the keyboard cannot reach the cut-off part.
+    <pre tabIndex={0} role="group" aria-label="Patch" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
       {text.split('\n').map((line, i) => {
         const cls = line.startsWith('+') && !line.startsWith('+++') ? 'bg-emerald-100 text-emerald-900'
           : line.startsWith('-') && !line.startsWith('---') ? 'bg-red-100 text-red-900'
