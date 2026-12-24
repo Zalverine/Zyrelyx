@@ -290,8 +290,10 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
 
 - [axe-core](https://github.com/dequelabs/axe-core) 4.11.0 (MPL-2.0), vendored in
   `backend/app/vendor/`.
-- [Playwright](https://playwright.dev), FastAPI, Celery, Redis, PostgreSQL, SQLAlchemy,
-  React, React Router, Vite, Tailwind CSS, Caddy, httpx, psycopg and Uvicorn, used under their
+- [Heroicons](https://heroicons.com) (MIT), several icon outlines in `frontend/src/ui.jsx`. Its
+  licence text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [Playwright](https://playwright.dev), FastAPI, Pydantic, Celery, Redis, PostgreSQL, SQLAlchemy,
+  React, React Router, Vite, Tailwind CSS, PostCSS, Autoprefixer, nginx, Caddy, httpx, psycopg and Uvicorn, used under their
   open-source licences.
 - Models, through their public APIs: Google Gemini Flash, with Groq and OpenRouter as optional
   fallbacks.
