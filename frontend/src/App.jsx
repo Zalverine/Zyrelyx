@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { HealthContext, useDemo, useHealth } from './demo.js'
 import { ScanDetail } from './ScanDetail.jsx'
@@ -9,9 +9,13 @@ export default function App() {
   const scanId = route.startsWith('scans/') ? route.slice(6) : null
   const { data: health } = usePoll(api.health, [], 30000)
 
-  // Name the page after what it shows, and move focus to the new view on navigation.
+  // Name the page after what it shows, and move focus to the new view on navigation. The first
+  // view leaves focus alone, so the first Tab reaches the skip link.
+  const shown = useRef(scanId)
   useEffect(() => {
     if (!scanId) document.title = 'A11yPilot · Scans'
+    if (shown.current === scanId) return
+    shown.current = scanId
     document.getElementById('main')?.focus({ preventScroll: true })
     window.scrollTo(0, 0)
   }, [scanId])
@@ -191,6 +195,7 @@ function NewScan({ onCreated }) {
 
   async function submit(e) {
     e.preventDefault()
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
@@ -203,7 +208,7 @@ function NewScan({ onCreated }) {
     }
   }
 
-  const field = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50 disabled:text-slate-600'
+  const field = 'mt-1.5 block w-full rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-500 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600 disabled:bg-slate-50 disabled:text-slate-600'
   return (
     <Card as="form" onSubmit={submit} aria-labelledby="new-scan-heading" className="space-y-4 p-6 shadow-md">
       <div>
@@ -231,8 +236,8 @@ function NewScan({ onCreated }) {
         </label>
       </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
-      <button disabled={busy}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:opacity-60">
+      <button aria-disabled={busy}
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 aria-disabled:opacity-60">
         <Icon name="search" />
         {busy ? 'Starting…' : 'Start scan'}
       </button>

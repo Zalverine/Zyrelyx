@@ -291,7 +291,7 @@ IMPACT_ORDER = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
 
 @app.get("/api/scans/{scan_id}/findings")
 def get_findings(scan_id: str) -> list[dict]:
-    """Findings grouped by rule. Root-cause grouping (step 2) builds on this."""
+    """Findings grouped by rule. Root causes are grouped separately, in agents.py."""
     with session_scope() as s:
         if s.get(Scan, scan_id) is None:
             raise HTTPException(404, "scan not found")

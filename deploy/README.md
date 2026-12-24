@@ -7,7 +7,7 @@ override turns on the public-demo limits:
 - anyone can scan public sites, and the bundled sample shop at `http://sample-site:4173/`;
 - fixes run only on the bundled sample shop (and repositories listed in `DEMO_REPOS`),
   because installing and building a repository runs its code;
-- scans are capped at 100 pages and 4 running at once;
+- scans are capped at 100 pages, with at most 20 unfinished in total and 2 per visitor;
 - pull requests are off.
 
 To run it on a spare laptop at home instead, with a fixed public address through
@@ -71,4 +71,4 @@ git pull && $COMPOSE up -d --build --scale worker=3   # update
 
 Every service restarts after a crash or a reboot. Queued page jobs survive a Redis
 restart (append-only file), and a page whose worker dies is picked up again by another
-worker within about 40 seconds.
+worker within about a minute.

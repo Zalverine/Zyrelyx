@@ -123,6 +123,9 @@ kernel, so the public demo still repairs only its own shop.
 
 ## From patch to pull request
 
+The downloaded patch uses paths inside the project that was fixed. For the bundled shop, apply it from
+the root of this repository with `git apply --directory=sample-site <file>.patch`.
+
 Give the run a GitHub repository, optionally a folder inside it:
 `https://github.com/you/site` or `https://github.com/you/monorepo/tree/main/apps/web`.
 The run records the exact commit it analysed. **Open pull request** then creates a branch
@@ -138,9 +141,12 @@ re-scans at most 3 pages per template (`/products/:id`) and 60 pages overall.
 
 ## Run it
 
-Requires Docker.
+Requires Docker with Compose 2.24 or newer, and about 10 GB of free disk. The first build downloads
+the browser images, so it can take several minutes. Ports 8080, 8000 and 4173 must be free.
 
 ```bash
+git clone https://github.com/Zalverine/Zyrelyx.git
+cd Zyrelyx
 docker compose up -d --build --scale worker=4
 ```
 
@@ -148,14 +154,25 @@ docker compose up -d --build --scale worker=4
 - API docs: http://localhost:8000/docs
 - Broken sample site: http://localhost:4173 (scan it as `http://sample-site:4173/`)
 
-To let the agents write patches with a model, copy `.env.example` to `.env` and add a
-free Gemini key from https://aistudio.google.com/apikey, then restart the stack.
+Open the dashboard, press **Start scan**, then **Find root causes and fix**. Leave **Source
+repository** empty to fix the bundled shop. No key is needed: without one, the computed fixes are
+applied and verified, and the rest are listed for a person.
+
+To let the agents write patches with a model, copy `.env.example` to `.env`, add a free Gemini key
+from https://aistudio.google.com/apikey, and run the `docker compose up` command above again.
+`docker compose restart` does not read `.env` again.
+
+The scanner refuses `localhost` and private addresses, so it cannot scan a site that runs only on
+your own machine. Use a public address or the bundled shop.
 
 Change the number of browser workers at any time:
 
 ```bash
 docker compose up -d --scale worker=8
 ```
+
+Without `--scale`, `docker compose up` goes back to one worker. `docker compose down` stops
+everything and keeps your scans; add `-v` to delete them too.
 
 Building behind a TLS-inspecting proxy? Pass its CA certificate as a build secret:
 `docker build --secret id=extra_ca,src=/path/to/ca.crt ...`.
@@ -260,13 +277,17 @@ and describes it on another. That is why patches that change words wait for a pe
 
 ```bash
 cd backend
+pip install -r requirements.txt pytest
 pytest                    # fast tests; the ones that need Postgres are skipped without it
+playwright install chromium
 pytest -m integration     # needs Postgres, Node and Chromium
 ```
 
 The integration tests run the agent loop on the sample site and the scanner against hostile and
 broken pages. A scripted model stands in for the real one and includes a deliberately harmful
-patch, which must be rejected while the good ones verify. They test the loop, not model quality.
+patch, which must be rejected while the good ones verify. They test the loop, not model quality. One
+integration test holds the dashboard to its own standard: our scanner must find nothing on it, and
+keyboard focus must stay visible.
 
 ## Repository layout
 
@@ -274,6 +295,9 @@ patch, which must be rejected while the good ones verify. They test the loop, no
 backend/       FastAPI API, Celery tasks, Playwright + axe scanner, agents
 frontend/      React + Tailwind dashboard
 sample-site/   Deliberately inaccessible demo shop
+bench/         Benchmark results and recorded model runs
+deploy/        Guides for a server and for a spare laptop
+scripts/       The benchmark script
 ```
 
 ## Limits
@@ -290,8 +314,10 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
 
 - [axe-core](https://github.com/dequelabs/axe-core) 4.11.0 (MPL-2.0), vendored in
   `backend/app/vendor/`.
-- [Playwright](https://playwright.dev), FastAPI, Celery, Redis, PostgreSQL, SQLAlchemy,
-  React, React Router, Vite, Tailwind CSS, Caddy, httpx, psycopg and Uvicorn, used under their
+- [Heroicons](https://heroicons.com) (MIT), several icon outlines in `frontend/src/ui.jsx`. Its
+  licence text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [Playwright](https://playwright.dev), FastAPI, Pydantic, Celery, Redis, PostgreSQL, SQLAlchemy,
+  React, React Router, Vite, Tailwind CSS, PostCSS, Autoprefixer, nginx, Caddy, httpx, psycopg and Uvicorn, used under their
   open-source licences.
 - Models, through their public APIs: Google Gemini Flash, with Groq and OpenRouter as optional
   fallbacks.

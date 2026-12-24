@@ -5,6 +5,15 @@ import {
   Badge, Card, IMPACT, IMPACT_KEYS, Icon, Notice, STATUS, Stat, StatusBadge, pathOf, seconds, usePoll, wcagLabel,
 } from './ui.jsx'
 
+// What a screen reader hears as a scan moves on. It changes with the status, not with every page.
+function announcement(scan) {
+  if (scan.status === 'done') {
+    const n = scan.findings.violations
+    return `Scan finished: ${n.toLocaleString()} violation${n === 1 ? '' : 's'} found.`
+  }
+  return { queued: 'Scan waiting for a browser worker.', crawling: 'Scan running.', failed: 'Scan failed.', cancelled: 'Scan cancelled.' }[scan.status] || ''
+}
+
 export function ScanDetail({ id }) {
   const [live, setLive] = useState(true)
   const { data: scan, error } = usePoll(() => api.getScan(id), [id], 1000, live)
@@ -16,6 +25,10 @@ export function ScanDetail({ id }) {
   useEffect(() => {
     if (scan) document.title = `A11yPilot · ${scan.label || scan.target_url}`
   }, [scan?.label, scan?.target_url])
+
+  // The Cancel button goes away once the scan has stopped, so focus moves to the content first.
+  const cancel = () => api.cancelScan(id)
+    .then(() => document.getElementById('main')?.focus({ preventScroll: true })).catch(() => {})
 
   if (error && !scan) {
     return (
@@ -30,7 +43,8 @@ export function ScanDetail({ id }) {
 
   return (
     <div className="space-y-6">
-      <ScanHeader scan={scan} onCancel={() => api.cancelScan(id).catch(() => {})} />
+      <p role="status" className="sr-only">{announcement(scan)}</p>
+      <ScanHeader scan={scan} onCancel={cancel} />
       {error && <Notice>Updates have paused: {error.message} Showing the last known state.</Notice>}
       {scan.status === 'failed' && (
         <Notice tone="error">
@@ -67,8 +81,8 @@ function ScanHeader({ scan, onCancel }) {
             <StatusBadge status={scan.status} />
           </div>
           <p className="mt-1 flex flex-wrap gap-x-3 text-sm text-slate-600">
-            <span>{scan.target_url}</span>
-            {scan.repo_url && <span>Repository: {scan.repo_url}</span>}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{scan.target_url}</span>
+            {scan.repo_url && <span className="min-w-0 [overflow-wrap:anywhere]">Repository: {scan.repo_url}</span>}
             {scan.created_at && <span>Started {new Date(scan.created_at).toLocaleString()}</span>}
           </p>
         </div>
@@ -225,7 +239,7 @@ function Results({ scan, groups }) {
         {tabs.map((t) => (
           <button key={t.id} ref={refs[t.id]} id={`tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls={`panel-${t.id}`}
             tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}
-            className={`-mb-px flex items-center gap-2 border-b-2 px-3 py-3.5 text-sm font-medium ${tab === t.id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
+            className={`-mb-px flex items-center gap-2 border-b-2 focus-visible:-outline-offset-2 px-3 py-3.5 text-sm font-medium ${tab === t.id ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
             {t.label}
             {t.count != null && <span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${tab === t.id ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>{t.count}</span>}
           </button>
@@ -275,7 +289,7 @@ function Findings({ groups, status }) {
           <span className="sr-only">Search rules</span>
           <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-500"><Icon name="search" /></span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search rules"
-            className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+            className="w-full rounded-lg border border-slate-500 py-1.5 pl-8 pr-3 text-sm placeholder:text-slate-500 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600" />
         </label>
       </div>
       {!shown.length && <p className="py-6 text-center text-sm text-slate-600">No rules match.</p>}
@@ -297,7 +311,7 @@ function FindingGroup({ g, impact, open, onToggle }) {
   return (
     <li className="overflow-hidden rounded-xl border border-slate-200">
       <button onClick={onToggle} aria-expanded={open} aria-controls={panel}
-        className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-slate-50">
+        className="flex w-full items-center gap-4 px-4 py-3 text-left focus-visible:-outline-offset-2 hover:bg-slate-50">
         <span aria-hidden="true" className={`h-9 w-1 shrink-0 rounded-full ${style.bar}`} />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
