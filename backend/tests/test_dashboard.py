@@ -166,6 +166,8 @@ def test_focus_is_visible_on_rows_and_fields(dashboard):
                    page.get_by_role("tab", name="Findings")):
         target.focus()
         page.keyboard.press("Shift")  # so the browser treats this as keyboard focus
+        # Reduced motion leaves a 0.01 ms transition, so the new outline is in place a frame later.
+        page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
         # These sit in boxes that hide what sticks out, so the outline must be drawn inside.
         assert target.evaluate("(e) => getComputedStyle(e).outlineStyle") == "solid"
         assert target.evaluate("(e) => parseFloat(getComputedStyle(e).outlineOffset)") <= -2
