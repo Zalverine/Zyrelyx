@@ -151,6 +151,9 @@ class NotFound(RuntimeError):
 # One slow request must not hold a run for long: fixes usually take 5-20 s.
 TIMEOUT = httpx.Timeout(float(os.getenv("LLM_TIMEOUT_S", "45")), connect=10)
 OVERLOAD_COOLDOWN_S = 120
+# No new request for one question after this long. With five models that hang, one file could
+# otherwise hold the only fix worker for more than ten minutes.
+CALL_BUDGET_S = float(os.getenv("LLM_CALL_BUDGET_S", "150"))
 ATTEMPTS = 3  # passes over the whole provider chain, with a pause between them
 
 
@@ -175,7 +178,10 @@ class Gemini(Provider):
     def call(self, system, prompt, images, check=None):
         errors = []
         retry_later = False
+        started = time.monotonic()
         for model in self.order():
+            if time.monotonic() - started > CALL_BUDGET_S:
+                break
             try:
                 data = self._call_model(model, system, prompt, images)
                 if check:
@@ -336,6 +342,7 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
         raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)", "no_key")
     errors: list[str] = []
     gone: dict[str, str] = {}  # providers another try cannot help, and why
+    started = time.monotonic()
     for attempt in range(ATTEMPTS):
         for p in chain:
             if p.name in gone:
@@ -364,6 +371,8 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
         if len(gone) == len(chain):
             reason = "bad_key" if all(r == "bad_key" for r in gone.values()) else "quota"
             raise LLMUnavailable("; ".join(errors[-3:]), reason)
+        if time.monotonic() - started > CALL_BUDGET_S:
+            break
         if attempt < ATTEMPTS - 1:
             time.sleep(20 * (attempt + 1))  # every provider failed: back off, then try the chain again
     raise LLMUnavailable("; ".join(errors[-3:]), "busy")

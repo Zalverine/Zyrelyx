@@ -925,7 +925,8 @@ def run_remediation(run_id: str) -> None:
             for rc_id, _ in items:
                 fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": skip}
             if problem != "no_key":
-                run.event("remediating", f"{file}: skipped ({skip.split(',')[0].split(' so ')[0].lower()})")
+                why = skip.split(",")[0]
+                run.event("remediating", f"{file}: skipped ({why[0].lower()}{why[1:]})")
             continue
         try:
             got, info = model_fix_file(file, items, sources)

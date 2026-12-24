@@ -82,7 +82,10 @@ function ScanHeader({ scan, onCancel }) {
       {active && (
         <div className="mt-5">
           <div className="mb-1.5 flex justify-between text-xs text-slate-600">
-            <span>{STATUS[scan.status]?.label}: {settled} of {m.pages_total} pages</span>
+            <span>
+              {scan.status === 'queued' ? 'Waiting for a free browser worker. Scans take turns, so yours starts shortly.'
+                : `${STATUS[scan.status]?.label}: ${settled} of ${m.pages_total} pages`}
+            </span>
             <span className="tabular-nums">{progress}%</span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Crawl progress"
@@ -349,7 +352,7 @@ function FindingGroup({ g, impact, open, onToggle }) {
 
 function Pages({ pages }) {
   return (
-    <div className="-mx-4 overflow-x-auto sm:-mx-5">
+    <div tabIndex={0} role="region" aria-label="Pages of this scan" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 -mx-4 overflow-x-auto sm:-mx-5">
       <table className="w-full text-sm">
         <caption className="sr-only">Pages scanned</caption>
         <thead className="border-b border-slate-200 text-left text-xs text-slate-600">
