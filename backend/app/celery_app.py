@@ -23,7 +23,8 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     # Redis keeps one list per priority step and workers read the lists in order (tasks.priority).
-    broker_transport_options={"visibility_timeout": 40, "priority_steps": PRIORITIES},
+    # Look for jobs of dead workers every 10 s; by default it is every 100 s, so recovery took up to 2 minutes.
+    broker_transport_options={"visibility_timeout": 40, "unacked_restore_throttle": 1, "priority_steps": PRIORITIES},
     task_soft_time_limit=30,
     task_time_limit=35,
     task_default_queue="pages",
