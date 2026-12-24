@@ -447,14 +447,11 @@ same finding totals as a clean run.
 - **Isolation:** browser workers run as the non-root `pwuser`, with a fresh context for
   each page and per-container memory and CPU limits. Built.
 - **Untrusted build code:** the source-mapping and verify stages run the target repo's `npm` scripts, which is
-  arbitrary code. Install and build run in the `builder` container (`backend/app/builder.py`):
-  no network interface, no secrets, a read-only root file system, and a different user than
-  its server. Source goes in and the built site comes out as tar files over a Unix socket;
-  links in the result are dropped. Package downloads go through the SSRF guard. Steps have a
-  time cap and the container has resource limits. The sandbox shares the host's kernel, so
-  the public demo still limits fixing to an allow-list of repositories. Built.
-- **Known limit:** Chromium runs without its own sandbox inside the browser worker, and that
-  container can reach Postgres and Redis. A page with a working Chromium exploit could too.
+  arbitrary code. The build runs as a subprocess with an emptied environment, so it gets
+  no GitHub token or LLM keys. It also has a time cap and the container's resource
+  limits. The remediate worker does hold those keys, so in the public demo fixing is
+  limited to an allow-list of repositories. Moving builds into a separate sandbox
+  container with no secrets is on the roadmap.
 - **Prompt injection from page content:** page HTML and source code go into prompts as
   data. The model can only return schema-shaped JSON. Its edits are limited to the files
   that the deterministic grouper chose, and are checked by code. The model has no tools.
@@ -551,7 +548,6 @@ front for TLS. The services are:
 - `api`
 - `worker` (×N)
 - ➕ `remediate`
-- `builder` (installs and builds projects under repair, no network)
 - ➕ `beat` (reaper)
 - `frontend`
 - `sample-site`
@@ -608,5 +604,7 @@ host.
   file remediator in the same repo.
 - **Multi-host autoscaling:** workers on Kubernetes with KEDA on queue depth, a per-origin
   politeness cap, and managed Postgres and Redis.
+- **Build sandbox:** run untrusted install and build steps in a throwaway container
+  that has no network credentials and no secrets.
 - **Self-hosted model option:** a local open-weights model behind the same gateway, for
   private code that must not go to a free hosted tier.

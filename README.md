@@ -88,13 +88,9 @@ model can also say so itself (`fixed_by`). Patches that add a CSS class no style
 the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
-happens only in the `builder` container, which has no network, no keys and no access to the
-database, the job queue or other runs' files. The remediation worker sends it the source and
-gets the built site back over a Unix socket. Package downloads pass through the same guard
-as the scanner, so they can reach the public internet and nothing private. Every step ends
-by killing whatever the project left running, and install scripts are off
-(`npm ci --ignore-scripts`). Outside Docker Compose, without `BUILDER_SOCKET`, builds run in
-the worker itself with an emptied environment.
+happens only in the remediation worker, as a non-root user with CPU and memory limits,
+with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
+model and GitHub keys are not visible to it.
 
 ## From patch to pull request
 
