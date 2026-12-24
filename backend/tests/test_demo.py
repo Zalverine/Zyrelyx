@@ -178,3 +178,41 @@ def test_visitors_cannot_change_each_others_work(client, monkeypatch):
 
     monkeypatch.setattr(main, "PUBLIC_DEMO", False)  # your own installation has no such limit
     assert client.post(decide, json={"decision": "reset"}).status_code == 200
+
+
+def test_one_pull_request_per_run_and_no_decisions_after_it(client, monkeypatch):
+    import threading
+    import time
+
+    from app import github, main, workspace
+    from app.db import RemediationRun, RootCause, session_scope
+
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)
+    scan_id = _done_scan()
+    with session_scope() as s:
+        run = RemediationRun(scan_id=scan_id, stage="done", stats={})
+        s.add(run)
+        s.flush()
+        rc = RootCause(run_id=run.id, key="k", family="f", title="t", tier="safe", status="verified", decision="auto")
+        s.add(rc)
+        s.flush()
+        run_id, decide = run.id, f"/api/root-causes/{rc.id}/decision"
+    assert client.post(decide, json={"decision": "rejected"}).json()["decision"] == "rejected"
+    assert client.post(decide, json={"decision": "reset"}).json()["decision"] == "auto"  # safe again, not undecided
+
+    opened = []
+
+    def slow_open(*_):
+        opened.append(1)
+        time.sleep(0.3)
+        return {"number": len(opened), "url": "u", "commits": []}
+
+    monkeypatch.setattr(github, "open_pull_request", slow_open)
+    monkeypatch.setattr(workspace, "open_existing", lambda *_: None)
+    got = []
+    clicks = [threading.Thread(target=lambda: got.append(client.post(f"/api/remediations/{run_id}/pull-request").json()))
+              for _ in range(3)]
+    [c.start() for c in clicks]
+    [c.join() for c in clicks]
+    assert opened == [1] and [g["number"] for g in got] == [1, 1, 1]
+    assert client.post(decide, json={"decision": "rejected"}).status_code == 409

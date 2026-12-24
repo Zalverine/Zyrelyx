@@ -177,7 +177,7 @@ function RunView({ id }) {
             <Icon name="download" /> Download every verified patch
           </a>}
           {!hasVerified && <p className="text-sm text-slate-700">No patch passed verification in this run, so there is nothing to download.</p>}
-          <PullRequestButton run={run} onDone={refresh} />
+          {hasVerified && <PullRequestButton run={run} canOpen={hasAccepted} onDone={refresh} />}
         </div>
       )}
 
@@ -196,7 +196,7 @@ function RunView({ id }) {
               To try it yourself, <a href="#/" className="font-medium underline underline-offset-2">start your own scan</a> or press Run again.
             </Notice>
           )}
-          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change} onChange={refresh} />
+          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change && !run.stats?.pull_request} onChange={refresh} />
         </div>
       ))}
 
@@ -235,22 +235,33 @@ function TierList({ causes, mergedInto, canChange, onChange }) {
   )
 }
 
-function PullRequestButton({ run, onDone }) {
+function PullRequestButton({ run, canOpen, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const pr = run.stats?.pull_request
   const source = run.stats?.source
   if (pr) {
     return (
-      <a href={pr.url} target="_blank" rel="noreferrer"
-        className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
-        View pull request #{pr.number} ({pr.commits.length} commits)
-      </a>
+      <>
+        <a href={pr.url} target="_blank" rel="noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
+          View pull request #{pr.number} ({pr.commits.length} commit{pr.commits.length === 1 ? '' : 's'})
+        </a>
+        {pr.left_out?.length > 0 && (
+          <span className="text-sm text-slate-700">
+            Left out, because {pr.left_out.length === 1 ? 'it builds' : 'they build'} on a patch you did not approve: {pr.left_out.join('; ')}.
+          </span>
+        )}
+        <span className="basis-full text-xs text-slate-600">Approvals are closed now that the pull request is open. Make further changes on its branch.</span>
+      </>
     )
   }
   const github = source?.host === 'github.com'
   if (!github) {
     return <p className="text-xs text-slate-600">Run against a GitHub repository to open a pull request.</p>
+  }
+  if (!canOpen) {
+    return <p className="text-xs text-slate-600">Approve at least one patch below to open a pull request.</p>
   }
   async function open() {
     setBusy(true)

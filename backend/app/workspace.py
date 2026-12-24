@@ -168,6 +168,10 @@ class Workspace:
         """`text` with the line endings the file has in the repository, for patches and commits."""
         return text.replace("\n", "\r\n") if b"\r\n" in self._path(rel).read_bytes() else text
 
+    def mode(self, rel: str) -> str:
+        """The file's Git mode, so a commit keeps an executable file executable."""
+        return "100755" if self._path(rel).stat().st_mode & 0o100 else "100644"
+
 
 def prepare(run_id: str, repo_url: str | None) -> Workspace:
     """Copy or clone the project into a fresh folder for this run."""

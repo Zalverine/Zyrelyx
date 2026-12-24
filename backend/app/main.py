@@ -465,7 +465,10 @@ def decide(rc_id: int, body: DecisionIn, visitor: str | None = Visitor) -> dict:
             raise HTTPException(403, "Only the visitor who started this fix run can approve or reject its patches.")
         if body.decision == "approved" and rc.status not in ("verified", "partial"):
             raise HTTPException(409, "only verified patches can be approved")
-        rc.decision = None if body.decision == "reset" else body.decision
+        if (rc.run.stats or {}).get("pull_request"):
+            raise HTTPException(409, "The pull request is already open. Change its branch on GitHub, or run the fix again.")
+        undecided = "auto" if rc.tier == "safe" and rc.status in ("verified", "partial") else None
+        rc.decision = undecided if body.decision == "reset" else body.decision
         return _rc_out(rc)
 
 
@@ -516,7 +519,8 @@ def create_pull_request(run_id: str) -> dict:
     from . import github, workspace
 
     with session_scope() as s:
-        run = s.get(RemediationRun, run_id)
+        # Locked, so a second click waits for the first and gets the same pull request.
+        run = s.get(RemediationRun, run_id, with_for_update=True)
         if run is None:
             raise HTTPException(404, "run not found")
         if run.stage != "done":
