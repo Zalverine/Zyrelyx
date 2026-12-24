@@ -82,7 +82,10 @@ function ScanHeader({ scan, onCancel }) {
       {active && (
         <div className="mt-5">
           <div className="mb-1.5 flex justify-between text-xs text-slate-600">
-            <span>{STATUS[scan.status]?.label}: {settled} of {m.pages_total} pages</span>
+            <span>
+              {scan.status === 'queued' ? 'Waiting for a free browser worker. Scans take turns, so yours starts shortly.'
+                : `${STATUS[scan.status]?.label}: ${settled} of ${m.pages_total} pages`}
+            </span>
             <span className="tabular-nums">{progress}%</span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Crawl progress"

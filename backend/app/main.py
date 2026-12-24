@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import statistics
+import threading
+import time
 from collections import Counter, defaultdict
 from urllib.parse import urlparse
 
@@ -17,7 +19,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .celery_app import celery_app
 from .config import (
-    CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
+    CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, MAX_SCANS_PER_VISITOR,
+    PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
 )
 from .db import Finding, Owner, Page, RemediationRun, RootCause, Scan, init_db, session_scope, utcnow
 from .safety import UnsafeURL, check_url, origin_of
@@ -95,6 +98,14 @@ def _can_change(s, item_id: str, visitor: str | None) -> bool:
     return bool(owner and visitor and owner.visitor == _visitor_hash(visitor))
 
 
+def _has(s, visitor: str | None, model, unfinished) -> int:
+    """How many unfinished scans or fix runs this visitor has on the public demo."""
+    if not PUBLIC_DEMO or not visitor:
+        return 0
+    return s.scalar(select(func.count()).select_from(model).join(Owner, Owner.item_id == model.id)
+                    .where(Owner.visitor == _visitor_hash(visitor), unfinished))
+
+
 def _one_at_a_time(s, name: str) -> None:
     """Hold a lock until this transaction ends, so two requests can't both pass a limit check."""
     s.execute(select(func.pg_advisory_xact_lock(func.hashtext(name))))
@@ -132,7 +143,11 @@ def create_scan(body: ScanIn, visitor: str | None = Visitor) -> dict:
             _one_at_a_time(s, "scans")
             active = s.scalar(select(func.count()).select_from(Scan).where(Scan.status.in_(("queued", "crawling"))))
             if active >= MAX_ACTIVE_SCANS:
-                raise HTTPException(429, f"{active} scans are already running on this demo. Try again in a minute.")
+                raise HTTPException(429, f"{active} scans are already running on this demo. Try again in a minute, "
+                                         "or open a finished scan from the list.")
+        if MAX_SCANS_PER_VISITOR and _has(s, visitor, Scan, Scan.status.in_(("queued", "crawling"))) >= MAX_SCANS_PER_VISITOR:
+            raise HTTPException(429, f"You already have {MAX_SCANS_PER_VISITOR} scans running. "
+                                     "Wait for one to finish, or cancel it.")
         scan = Scan(
             target_url=url,
             origin=origin_of(url),
@@ -174,9 +189,13 @@ def list_scans() -> list[dict]:
             .where(Page.scan_id.in_([sc.id for sc in scans])).group_by(Page.scan_id, Page.status)
         ):
             pages[scan_id][status] = n
+        fixed = set(s.scalars(
+            select(RemediationRun.scan_id)
+            .where(RemediationRun.scan_id.in_([sc.id for sc in scans]), RemediationRun.stage == "done")))
         out = []
         for scan in scans:
             item = _scan_summary(scan)
+            item["fixed"] = scan.id in fixed
             item["pages"] = pages.get(scan.id, {})
             item["violations"] = violations.get(scan.id, 0)
             out.append(item)
@@ -324,14 +343,28 @@ def cancel_scan(scan_id: str, visitor: str | None = Visitor) -> dict:
         return _scan_summary(scan)
 
 
+_workers = {"until": 0.0, "list": []}
+_workers_lock = threading.Lock()
+
+
 @app.get("/api/workers")
 def workers() -> list[dict]:
-    """Live Celery workers, from a broadcast ping (1 second timeout)."""
-    try:
-        replies = celery_app.control.inspect(timeout=1.0).active() or {}
-    except Exception:  # noqa: BLE001 - broker down shows as no workers
-        return []
-    return [{"name": name, "active": len(tasks)} for name, tasks in sorted(replies.items())]
+    """Live Celery workers, from a broadcast ping (1 second timeout).
+
+    Every open home page asks, and each ping keeps a server thread busy for that second, so all
+    of them share one answer for a few seconds.
+    """
+    if time.monotonic() > _workers["until"] and _workers_lock.acquire(blocking=not _workers["until"]):
+        try:  # one request asks; the others get the previous answer meanwhile
+            if time.monotonic() > _workers["until"]:
+                replies = celery_app.control.inspect(timeout=1.0).active() or {}
+                _workers["list"] = [{"name": name, "active": len(tasks)} for name, tasks in sorted(replies.items())]
+        except Exception:  # noqa: BLE001 - broker down shows as no workers
+            _workers["list"] = []
+        finally:
+            _workers["until"] = time.monotonic() + 3
+            _workers_lock.release()
+    return _workers["list"]
 
 
 # ---------------------------------------------------------------- remediation
@@ -418,7 +451,11 @@ def start_remediation(scan_id: str, body: RemediationIn, visitor: str | None = V
         if MAX_ACTIVE_RUNS:
             active = s.scalar(select(func.count()).select_from(RemediationRun).where(unfinished))
             if active >= MAX_ACTIVE_RUNS:
-                raise HTTPException(429, f"{active} fix runs are already waiting on this demo. Try again in a few minutes.")
+                raise HTTPException(429, f"{active} fix runs are already waiting on this demo. Try again in a few "
+                                         "minutes, or open a scan marked \u201cFix run finished\u201d on the home page to see a "
+                                         "finished one.")
+        if _has(s, visitor, RemediationRun, unfinished):
+            raise HTTPException(429, "Your other fix run is not finished yet. This demo runs one at a time per visitor.")
         run = RemediationRun(scan_id=scan_id, repo_url=repo_url, events=[], stats={})
         s.add(run)
         s.flush()
@@ -448,7 +485,10 @@ def get_remediation(run_id: str, visitor: str | None = Visitor) -> dict:
         run = s.get(RemediationRun, run_id)
         if run is None:
             raise HTTPException(404, "run not found")
-        return {**_run_out(run), "can_change": _can_change(s, run_id, visitor)}
+        ahead = s.scalar(select(func.count()).select_from(RemediationRun).where(
+            RemediationRun.stage.not_in(("done", "failed")), RemediationRun.created_at < run.created_at,
+        )) if run.stage == "queued" else 0
+        return {**_run_out(run), "ahead": ahead, "can_change": _can_change(s, run_id, visitor)}
 
 
 class DecisionIn(BaseModel):

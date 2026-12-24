@@ -15,12 +15,15 @@ from celery.signals import celeryd_init
 from .config import REDIS_URL
 from .workspace import protect_secrets
 
+PRIORITIES = list(range(10))  # 0 is served first
+
 celery_app = Celery("a11ypilot", broker=REDIS_URL, backend=None, include=["app.tasks"])
 celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
-    broker_transport_options={"visibility_timeout": 40},
+    # Redis keeps one list per priority step and workers read the lists in order (tasks.priority).
+    broker_transport_options={"visibility_timeout": 40, "priority_steps": PRIORITIES},
     task_soft_time_limit=30,
     task_time_limit=35,
     task_default_queue="pages",

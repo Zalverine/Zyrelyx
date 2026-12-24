@@ -150,7 +150,7 @@ function RunView({ id }) {
   return (
     <div className="space-y-6">
       <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
-      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker. Runs are handled one at a time.</p>}
+      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker, which handles one run at a time.{run.ahead > 0 && ` ${run.ahead} run${run.ahead === 1 ? ' is' : 's are'} ahead of yours.`} This page updates by itself.</p>}
       {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
       {m && AI_PROBLEM[m.problem || (m.configured?.length ? null : 'no_key')] && (
         <Notice>{AI_PROBLEM[m.problem || 'no_key']}</Notice>

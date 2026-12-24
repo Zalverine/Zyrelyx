@@ -26,6 +26,8 @@ PUBLIC_DEMO = os.getenv("PUBLIC_DEMO", "").lower() not in ("", "0", "false", "no
 DEMO_REPOS = set(_list("DEMO_REPOS"))
 # Scans that may be queued or crawling at once (0 = no limit), so one visitor can't fill the queue.
 MAX_ACTIVE_SCANS = int(os.getenv("MAX_ACTIVE_SCANS", "0"))
+# Of those, how many one visitor may have (public demo only; 0 = no limit).
+MAX_SCANS_PER_VISITOR = int(os.getenv("MAX_SCANS_PER_VISITOR", "2"))
 
 # Fix runs that may be queued or running at once (0 = no limit). There is one fix worker, so on a
 # public demo a long queue only makes every visitor wait.

@@ -21,14 +21,13 @@ def db(monkeypatch):
     except OperationalError:
         pytest.skip("no database")
     queued = []
-    monkeypatch.setattr(tasks.scan_page_task, "delay", queued.append)
     monkeypatch.setattr(tasks.scan_page_task, "apply_async", lambda args, **k: queued.append(args[0]))
     return queued
 
 
-def _scan(url=ORIGIN + "/", scan_status="queued", **page):
+def _scan(url=ORIGIN + "/", scan_status="queued", max_pages=10, **page):
     with session_scope() as s:
-        scan = Scan(target_url=url, origin=ORIGIN, max_pages=10, status=scan_status)
+        scan = Scan(target_url=url, origin=ORIGIN, max_pages=max_pages, status=scan_status)
         s.add(scan)
         s.flush()
         row = Page(scan_id=scan.id, url=url, **page)
@@ -148,3 +147,96 @@ def test_interrupted_and_overdue_runs_end(db, monkeypatch):
     assert stages() == ["failed", "verifying", "queued"]
     tasks.fail_interrupted_runs()
     assert stages() == ["failed", "failed", "queued"]
+
+
+def test_a_run_delivered_twice_runs_once(db, monkeypatch):
+    from app import agents, workspace
+
+    scan_id, _ = _scan(scan_status="done", status="done")
+    with session_scope() as s:
+        run = RemediationRun(scan_id=scan_id, events=[], stats={})
+        s.add(run)
+        s.flush()
+        run_id = run.id
+    ran = []
+
+    def finish(i):
+        ran.append(i)
+        with session_scope() as s:
+            s.get(RemediationRun, i).stage = "done"
+
+    monkeypatch.setattr(agents, "run_remediation", finish)
+    monkeypatch.setattr(workspace, "trim", lambda i: None)
+    tasks.remediate_task.run(run_id)
+    tasks.remediate_task.run(run_id)
+    assert ran == [run_id]
+
+
+def test_reaper_ends_a_run_whose_job_was_lost(db, monkeypatch):
+    scan_id, _ = _scan(scan_status="done", status="done")
+    with session_scope() as s:
+        s.query(RemediationRun).filter(RemediationRun.stage.not_in(("done", "failed"))).update({"stage": "failed"})
+        old = utcnow() - timedelta(minutes=10)
+        lost, active = (RemediationRun(scan_id=scan_id, events=[], stats={}, created_at=old) for _ in range(2))
+        active.stage, active.stats = "verifying", {"started_at": utcnow().isoformat()}
+        s.add_all([lost, active])
+        s.flush()
+        lost_id, active_id = lost.id, active.id
+
+    def stage(i):
+        with session_scope() as s:
+            return s.get(RemediationRun, i).stage
+
+    monkeypatch.setattr(tasks, "_queue_is_empty", lambda q: True)
+    tasks.reap_stale_pages()
+    assert stage(lost_id) == "queued"  # the busy worker may be holding it
+    with session_scope() as s:
+        s.get(RemediationRun, active_id).stage = "done"
+    tasks.reap_stale_pages()
+    assert stage(lost_id) == "failed"
+
+
+def test_scans_share_the_queue(db, monkeypatch):
+    """A new scan's first page is served before the later pages of a scan that is already going."""
+    sent = []
+    monkeypatch.setattr(tasks.scan_page_task, "apply_async", lambda args, **k: sent.append((args[0], k["priority"])))
+    _, first = _scan(max_pages=100)
+    _run(first, monkeypatch, _result(links=[f"/p{i}" for i in range(99)]))
+    by_place = [p for _, p in sorted(sent)]
+    assert len(sent) == 99 and by_place == sorted(by_place) and by_place[0] == 1 and by_place[-1] == 5
+    assert tasks.priority(0) == 0
+
+
+def test_known_links_do_not_use_up_the_page_limit(db, monkeypatch):
+    """A menu of links the scan already has must not hide the new links after it."""
+    scan_id, first = _scan(max_pages=8)
+    menu = [f"/m{i}" for i in range(5)]
+    _run(first, monkeypatch, _result(links=menu))
+    _run(db[0], monkeypatch, _result(ORIGIN + "/m0", links=["/", *menu, "/new1", "/new2", "/new3"]))
+    urls = [u for u, *_ in _state(scan_id)[2]]
+    assert len(urls) == 8 and urls[-2:] == [ORIGIN + "/new1", ORIGIN + "/new2"]
+
+
+def test_slow_sites_step_back_for_others(db, monkeypatch):
+    sent = []
+    monkeypatch.setattr(tasks.scan_page_task, "apply_async", lambda args, **k: sent.append((args[0], k["priority"])))
+    monkeypatch.setattr(scanner, "scan_page", lambda url: _result(url))
+    scan_id, first = _scan(scan_status="crawling")
+    with session_scope() as s:
+        s.add_all(Page(scan_id=scan_id, url=f"{ORIGIN}/{i}", status="done", duration_ms=26_000) for i in range(2))
+    tasks.scan_page_task.apply((first,), priority=1)
+    assert sent == [(first, tasks.LAST)] and _state(scan_id)[2][0][1] == "queued"
+    tasks.scan_page_task.push_request(delivery_info={"priority": tasks.LAST})  # nobody else is waiting now
+    try:
+        tasks.scan_page_task.run(first)
+    finally:
+        tasks.scan_page_task.pop_request()
+    assert _state(scan_id)[0] == "done"
+
+
+def test_a_hanging_site_gets_one_try_per_page(db, monkeypatch):
+    scan_id, first = _scan(scan_status="crawling", started_at=utcnow())
+    with session_scope() as s:
+        s.add_all(Page(scan_id=scan_id, url=f"{ORIGIN}/{i}", status="failed", duration_ms=26_000) for i in range(2))
+    _run(first, monkeypatch, RuntimeError("the page did not finish in time"))
+    assert db == [] and _state(scan_id)[0] == "failed"
