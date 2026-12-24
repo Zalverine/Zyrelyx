@@ -34,6 +34,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       ALLOWED_PRIVATE_HOSTS: sample-site
       WORK_ROOT: /work
+      # Optional: public addresses to refuse as well, such as this network's own (see config.py).
+      BLOCKED_ADDRESSES: ${BLOCKED_ADDRESSES:-}
     env_file:
       - path: .env
         required: false
@@ -58,28 +60,50 @@ services:
     cpus: 1.0
 
   # The agent loop (queue "remediate") plus the scheduler for the stale-page reaper.
-  # It installs and builds the project under repair, in a subprocess with an emptied
-  # environment so that code cannot read the keys below.
+  # It holds the keys, so the project under repair is installed and built in "builder" instead.
   remediator:
     build: ./backend
     command: >
       celery -A app.celery_app worker -Q remediate --concurrency 1 --loglevel info
-      -n remediator@%h -B -s /work/celerybeat-schedule
+      -n remediator@%h -B -s /tmp/celerybeat-schedule
     environment:
       <<: *backend-env
       SAMPLE_SITE_DIR: /samples/sample-site
-      NPM_CACHE_DIR: /work/_npm-cache
+      BUILDER_SOCKET: /sandbox/builder.sock
     env_file:
       - path: .env
         required: false
     volumes:
       - work:/work
+      - sandbox:/sandbox
       - ./sample-site:/samples/sample-site:ro
     depends_on:
       api: { condition: service_started }
+      builder: { condition: service_started }
     shm_size: "512mb"
     mem_limit: 2g
     cpus: 2.0
+
+  # Runs the code of the project under repair (npm install, vite build). It has no network, no
+  # keys and no access to /work; the fix worker reaches it through sockets in "sandbox", and
+  # package downloads go out through the fix worker's guard. See backend/app/builder.py.
+  builder:
+    build: ./backend
+    command: python -s -m app.builder
+    network_mode: none
+    user: root  # so that project code can run as a different user than the server
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - sandbox:/sandbox
+      - builds:/build
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
 
   frontend:
     build: ./frontend
@@ -99,3 +123,5 @@ volumes:
   pgdata:
   redisdata:
   work:
+  sandbox:
+  builds:

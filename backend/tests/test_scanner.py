@@ -8,6 +8,7 @@ import os
 import signal
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -28,8 +29,11 @@ class Internal(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def handle(self):
+        hits.append("connection")  # also one that does not speak HTTP
+        super().handle()
+
     def do_GET(self):
-        hits.append(self.path)
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"<title>INTERNAL</title>")
@@ -60,6 +64,13 @@ def site():
         "/numeric": (200, {}, HEAD + f"<img alt='' src='http://2130706434:{internal.server_port}/n'>"),
         "/webrtc": (200, {}, HEAD + f"<script>const p=new RTCPeerConnection({{iceServers:[{{urls:'stun:{udp_address}'}}]}});"
                     "p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o))</script>"),
+        # WebRTC over TCP; the slow image keeps the page open long enough for it to connect.
+        "/turn-tcp": (200, {}, HEAD + f"<img alt='' src='/slow'><script>const p=new RTCPeerConnection({{iceServers:[{{"
+                      f"urls:'turn:{secret}?transport=tcp',username:'u',credential:'p'}}]}});"
+                      "p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o))</script>"),
+        "/slow": (200, {}, ""),
+        "/shared-worker": (200, {}, HEAD + "<script>new SharedWorker('/worker.js')</script>"),
+        "/preload": (200, {"Link": f"<http://{secret}/p>; rel=preload; as=image, </redirect>; rel=preload; as=style"}, HEAD),
         "/endless": (200, {}, HEAD + "<script>onload=()=>setTimeout(()=>{for(;;);},50)</script>"),
         "/file": (200, {"Content-Type": "application/zip"}, "zip"),
         "/json": (200, {"Content-Type": "application/json"}, "{}"),
@@ -77,6 +88,8 @@ def site():
             pass
 
         def do_GET(self):
+            if self.path == "/slow":
+                time.sleep(2)
             code, headers, body = pages.get(self.path, (404, {}, HEAD))
             self.send_response(code)
             for k, v in {"Content-Type": "text/html", **headers}.items():
@@ -97,7 +110,7 @@ def site():
 
 
 @pytest.mark.parametrize("path", ["/redirect", "/redirect-chain", "/image", "/frame", "/script", "/websocket", "/worker",
-                                  "/import", "/refresh", "/numeric", "/webrtc"])
+                                  "/import", "/refresh", "/numeric", "/webrtc", "/turn-tcp", "/shared-worker", "/preload"])
 def test_no_page_reaches_an_internal_service(site, path):
     from app.scanner import PageError, scan_page
 
