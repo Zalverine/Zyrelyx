@@ -157,7 +157,8 @@ def _plain_files(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
 
 
 def build(ws: Workspace, project: Path, instrument: bool) -> tuple[Path, bool]:
-    reply, tar = _call({"op": "build", "run": ws.root.name, "instrument": instrument}, project, timeout=360)
+    reply, tar = _call({"op": "build", "run": ws.root.name, "instrument": instrument,
+                        "entry": ws.entry}, project, timeout=360)
     out = project / "a11ypilot-dist"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir()
@@ -230,6 +231,7 @@ class Server:
         project = run / "project"
         shutil.rmtree(project, ignore_errors=True)
         _unpack(tar, project)
+        self.ws.entry = header["entry"]
         out, instrumented = _project_code(workspace.build_here, self.ws, project, header["instrument"])
         return {"instrumented": instrumented}, _pack(out)
 

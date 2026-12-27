@@ -838,6 +838,7 @@ def run_remediation(run_id: str) -> None:
     ws = workspace.prepare(run_id, repo_url)
     run.stats(source=ws.source)
     all_paths = paths
+    ws.entry = paths[0].split("?")[0]
     paths = sample_paths(all_paths)
     if len(paths) < len(all_paths):
         run.event("preparing", f"Verifying {len(paths)} representative pages of {len(all_paths)} "
@@ -855,7 +856,8 @@ def run_remediation(run_id: str) -> None:
                            "check that the repository is the source of the scanned site")
     if not any(r.text or r.images or r.controls for r in rendered.values()):
         raise RuntimeError("a fresh build of the source shows only blank pages, so fixes could not be verified; "
-                           "the project may need environment variables or a server that the build does not have")
+                           "the project may need environment variables or a server that the build does not have, "
+                           f"or run under another path than the scanned {ws.entry}")
     paths = [p for p in paths if p in rendered]  # a page without a baseline has nothing to compare with
     violations = [f for f in baseline if f.kind == "violation"]
     review = [f for f in baseline if f.kind == "review"]
@@ -896,7 +898,9 @@ def run_remediation(run_id: str) -> None:
             fixes[rc_id] = {**fix_page_lang(c, sources), "strategy": "computed"}
 
     untraced = "These elements could not be traced to a source file."
-    if not any(name.endswith((".jsx", ".tsx")) for name in sources):
+    if any(name.endswith((".jsx", ".tsx")) for name in sources):
+        untraced += " They may be made inside a component library, or outside React."
+    else:
         untraced += " A11yPilot traces elements in React JSX files, and this project has none."
     per_file: dict[str, list[tuple[int, Cluster]]] = defaultdict(list)
     for rc_id, c in by_id.items():

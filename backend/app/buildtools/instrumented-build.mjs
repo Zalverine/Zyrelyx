@@ -7,8 +7,12 @@
 // element with data-a11y-src="<file>:<line>:<col>". Scanning that build tells us
 // exactly which line of source produced each failing element.
 //
+// The site is built for "/", unless the scanned page (A11YPILOT_ENTRY) is under the project's own
+// `base`, as on GitHub Pages: then for that base, in the folder of that name.
+//
 // Usage: node instrumented-build.mjs <outDir> [--no-instrument]
 
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { build, loadConfigFromFile, mergeConfig } from 'vite'
@@ -72,6 +76,10 @@ function sourceTagPlugin(babel) {
 
 const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, undefined, root)
 const userConfig = loaded ? loaded.config : {}
+const entry = `${process.env.A11YPILOT_ENTRY || '/'}/`
+const configured = String(userConfig.base ?? '/')
+const own = /^\/[\w./-]+$/.test(configured) && !/\.\.|\/\//.test(configured) ? configured.replace(/\/?$/, '/') : '/'
+const base = entry.startsWith(own) ? own : '/'
 const plugins = []
 let instrumented = false
 if (instrument) {
@@ -86,11 +94,13 @@ await build(
   mergeConfig(userConfig, {
     root,
     configFile: false,
-    base: '/',
+    base,
     logLevel: 'warn',
     plugins,
-    build: { outDir, emptyOutDir: true },
+    build: { outDir: path.join(outDir, base), emptyOutDir: true },
   }),
 )
+// The server answers every unknown path with the top index.html, as single-page hosts do.
+if (base !== '/') fs.copyFileSync(path.join(outDir, base, 'index.html'), path.join(outDir, 'index.html'))
 
 console.log(JSON.stringify({ ok: true, outDir, instrumented }))

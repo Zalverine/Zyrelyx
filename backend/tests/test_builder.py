@@ -67,6 +67,20 @@ def test_a_project_without_babel_is_tagged_with_ours(sandbox, tmp_path):
 
 
 @needs_node
+@pytest.mark.parametrize("entry, folder", [("/shop", "shop"), ("/shop/cart", "shop"), ("/", ""), ("/shopping", "")])
+def test_a_site_scanned_under_its_base_path_is_built_for_it(sandbox, tmp_path, entry, folder):
+    ws = _project(tmp_path, "fs.writeFileSync(outDir + '/index.html', base)")
+    vite = ws.pristine / "node_modules" / "vite" / "index.js"
+    vite.write_text(vite.read_text().replace("async () => null", "async () => ({ config: { base: '/shop/' } })")
+                    .replace("build({ build", "build({ base, build").replace("mkdirSync(outDir)", "mkdirSync(outDir, { recursive: true })"))
+    workspace.install(ws)
+    ws.entry = entry
+    out, _ = workspace.build(ws, workspace.materialise(ws, "baseline", {}), True)
+    base = f"/{folder}/" if folder else "/"
+    assert (out / "index.html").read_text() == base and (out / folder / "index.html").read_text() == base
+
+
+@needs_node
 def test_a_failed_build_reports_its_output_and_the_sandbox_goes_on(sandbox, tmp_path):
     ws = _project(tmp_path, "throw new Error('no such module: x')")
     workspace.install(ws)

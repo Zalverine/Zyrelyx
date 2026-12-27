@@ -143,6 +143,7 @@ class Workspace:
     pristine: Path  # untouched project source (the repo's subfolder, if one was given)
     label: str
     source: dict  # {host, owner, repo, branch, sha, subdir} for git sources; {} for the sample
+    entry: str = "/"  # path of the first scanned page: tells whether the site runs under the project's base path
 
     def source_files(self) -> list[str]:
         out = []
@@ -359,7 +360,7 @@ def build_here(ws: Workspace, project: Path, instrument: bool) -> tuple[Path, bo
     shutil.copy(BUILD_SCRIPT, script)
     out = project / "a11ypilot-dist"
     args = ["node", str(script.name), str(out)] + ([] if instrument else ["--no-instrument"])
-    stdout = _run(args, cwd=project, timeout=300, env={"A11YPILOT_TOOLS": str(BUILD_SCRIPT.parent)})
+    stdout = _run(args, cwd=project, timeout=300, env={"A11YPILOT_TOOLS": str(BUILD_SCRIPT.parent), "A11YPILOT_ENTRY": ws.entry})
     script.unlink(missing_ok=True)
     info = {}
     for line in stdout.splitlines()[::-1]:
