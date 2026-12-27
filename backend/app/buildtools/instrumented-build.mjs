@@ -1,13 +1,15 @@
 // A11yPilot instrumented build.
 //
 // Copied into the root of the project being analysed and run with `node`, so `vite`
-// and `@babel/core` resolve from that project's own node_modules. It builds the project
+// resolves from that project's own node_modules. `@babel/core` does too when the project has it;
+// new Vite projects do not, so A11yPilot brings its own (A11YPILOT_TOOLS). It builds the project
 // with its own Vite config plus one extra plugin that tags every lowercase (DOM) JSX
 // element with data-a11y-src="<file>:<line>:<col>". Scanning that build tells us
 // exactly which line of source produced each failing element.
 //
 // Usage: node instrumented-build.mjs <outDir> [--no-instrument]
 
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { build, loadConfigFromFile, mergeConfig } from 'vite'
 
@@ -20,7 +22,11 @@ async function loadBabel() {
     const mod = await import('@babel/core')
     return mod.default || mod
   } catch {
-    return null
+    try {
+      return createRequire(path.join(process.env.A11YPILOT_TOOLS, 'package.json'))('@babel/core')
+    } catch {
+      return null
+    }
   }
 }
 

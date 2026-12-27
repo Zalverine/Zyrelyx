@@ -45,7 +45,7 @@ outputs, and the model has no tools: it returns JSON, and code decides what happ
 | Queue | Celery on Redis 7 (append-only file on) | Late acknowledgement and a visibility timeout make crash recovery a broker feature |
 | State | PostgreSQL 16, SQLAlchemy 2 | Row locks and unique constraints keep concurrent workers correct |
 | Scanning | Playwright (Chromium), axe-core 4.11 | Pages are scanned as rendered, after JavaScript has run |
-| Source mapping | A Vite plugin using the project's own Babel | Exact file, line and column for each JSX element |
+| Source mapping | A Vite plugin using the project's own Babel, or ours if it has none | Exact file, line and column for each JSX element |
 | Models | Gemini Flash models, then Groq, then OpenRouter | Free tiers only, behind one interface |
 | Dashboard | React 18, Vite, Tailwind | Live crawl, agent stages, diffs, approvals |
 | Packaging | Docker Compose, Caddy | One command; `--scale worker=N` adds browser workers |

@@ -1,0 +1,8 @@
+{
+  "name": "a11ypilot-buildtools",
+  "private": true,
+  "description": "Babel for tagging projects that do not install it themselves",
+  "dependencies": {
+    "@babel/core": "^7.28.0"
+  }
+}

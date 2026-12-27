@@ -302,8 +302,9 @@ scripts/       The benchmark script
 
 ## Limits
 
-- Fixes work on Vite projects with React JSX. Scanning works on public sites that
-  need no login.
+- Fixes work on Vite projects with React JSX that npm can install. pnpm workspaces and catalogs, and
+  frameworks such as Next.js, are refused with a message that says so. Scanning works on public
+  sites that need no login.
 - Every fix result above is from the bundled shop, whose defects were planted on purpose. Fixes
   have not been measured on other projects.
 - Automated checks cover part of WCAG. Passing them is not full conformance.
@@ -314,6 +315,7 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
 
 - [axe-core](https://github.com/dequelabs/axe-core) 4.11.0 (MPL-2.0), vendored in
   `backend/app/vendor/`.
+- [Babel](https://babeljs.io) (MIT), installed into the image from npm, to tag JSX with its source lines.
 - [Heroicons](https://heroicons.com) (MIT), several icon outlines in `frontend/src/ui.jsx`. Its
   licence text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - [Playwright](https://playwright.dev), FastAPI, Pydantic, Celery, Redis, PostgreSQL, SQLAlchemy,

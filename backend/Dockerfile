@@ -17,6 +17,11 @@ COPY requirements.txt .
 RUN --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export PIP_CERT=/run/secrets/extra_ca; fi; \
     pip install --no-cache-dir -r requirements.txt
+# Babel, to trace elements to source lines in projects that do not install it themselves.
+COPY app/buildtools/package.json app/buildtools/package-lock.json app/buildtools/
+RUN --mount=type=secret,id=extra_ca,required=false \
+    if [ -f /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; \
+    npm ci --prefix app/buildtools --ignore-scripts --no-audit --no-fund --cache /tmp/npm && rm -rf /tmp/npm
 COPY app ./app
 
 # Workspaces for repositories under repair; owned by the unprivileged user.

@@ -91,7 +91,7 @@ function WorkerPill() {
 
 const STEPS = [
   { icon: 'search', title: 'Scan', text: 'Parallel browser workers crawl the site and run axe-core, including after opening menus and panels.' },
-  { icon: 'wrench', title: 'Fix', text: 'Agents trace each failure to its source line, group failures by root cause and write one patch per cause.' },
+  { icon: 'wrench', title: 'Fix', text: 'Agents trace failures to their source lines, group them by root cause and write one patch per cause.' },
   { icon: 'shield', title: 'Verify', text: 'Every patch is rebuilt and re-scanned. Only patches that lower the count without new failures are kept.' },
 ]
 
@@ -104,7 +104,7 @@ function Home() {
         <div className="pt-2 lg:col-start-1 lg:row-start-1">
           <p className="text-sm font-semibold text-indigo-700">Accessibility, found and fixed at the source</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-            Scan a site, trace every failure to its code, and get verified patches.
+            Scan a site, trace failures to the code, and get verified patches.
           </h1>
           <p className="mt-4 max-w-xl text-base leading-7 text-slate-600">
             A11yPilot finds WCAG failures with real browsers, then fixes them where they start: the shared token, component

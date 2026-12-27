@@ -281,14 +281,10 @@ def cluster(findings: list[F], sources: dict[str, str]) -> list[Cluster]:
             need = _ratio(f.data.get("expectedContrastRatio"))
             choice = None
             for colour, other, role in ((fg, bg, "text"), (bg, fg, "background")):
+                # Never a white or black token: "fixing" a white page background would turn it dark.
                 if colour and other and colour in tokens and colour not in ("#ffffff", "#000000"):
                     choice = (colour, other, role)
                     break
-            if choice is None:
-                for colour, other, role in ((fg, bg, "text"), (bg, fg, "background")):
-                    if colour and other and colour in tokens:
-                        choice = (colour, other, role)
-                        break
             if choice:
                 colour, other, role = choice
                 file, name, raw = tokens[colour][0]
@@ -899,6 +895,9 @@ def run_remediation(run_id: str) -> None:
         elif c.strategy == "page-lang":
             fixes[rc_id] = {**fix_page_lang(c, sources), "strategy": "computed"}
 
+    untraced = "These elements could not be traced to a source file."
+    if not any(name.endswith((".jsx", ".tsx")) for name in sources):
+        untraced += " A11yPilot traces elements in React JSX files, and this project has none."
     per_file: dict[str, list[tuple[int, Cluster]]] = defaultdict(list)
     for rc_id, c in by_id.items():
         if rc_id in fixes:
@@ -906,8 +905,7 @@ def run_remediation(run_id: str) -> None:
         if c.file and c.file in sources:
             per_file[c.file].append((rc_id, c))
         else:
-            fixes[rc_id] = {"tier": "human", "strategy": "none",
-                            "explanation": "These elements could not be traced to a source file."}
+            fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": untraced}
     calls = cached = failed_in_row = 0
     problem = None if llm.available() else "no_key"  # why the model wrote no patches, for the dashboard
     model_deadline = time.monotonic() + MODEL_STAGE_BUDGET_S

@@ -220,7 +220,8 @@ def _follow_redirect(s, scan: Scan, page: Page, depth: int, origin: str, final_u
         return origin, None
     landed = origin_of(final)
     if depth == 0:
-        if landed != origin and same_site(landed, origin):
+        # Also within one site ("/" to "/en"): under its old address the page would be counted twice.
+        if landed == origin or same_site(landed, origin):
             scan.origin = origin = landed
             page.url = final
         return origin, None  # the page the person asked for is always counted

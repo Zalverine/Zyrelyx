@@ -22,6 +22,9 @@ def sandbox(tmp_path, monkeypatch):
     threading.Thread(target=server.serve, daemon=True).start()
     monkeypatch.setattr(workspace, "BUILDER_SOCKET", str(tmp_path / "sockets" / "builder.sock"))
     monkeypatch.setattr(builder, "_start_egress", lambda folder: None)
+    # A copy of the build script, without the Babel that the image installs beside it.
+    (tmp_path / "tools").mkdir()
+    monkeypatch.setattr(workspace, "BUILD_SCRIPT", Path(shutil.copy(workspace.BUILD_SCRIPT, tmp_path / "tools")))
     yield
     server.sock.close()
 
@@ -49,6 +52,18 @@ def test_a_build_comes_back_without_links_to_this_containers_files(sandbox, tmp_
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*")) == ["a", "a/index.html"]
     # It ran in the sandbox's folder, not in the fix worker's.
     assert (out / "a" / "index.html").read_text() == str(tmp_path / "build" / "run" / "project")
+
+
+@needs_node
+def test_a_project_without_babel_is_tagged_with_ours(sandbox, tmp_path):
+    babel = tmp_path / "tools" / "node_modules" / "@babel" / "core"
+    babel.mkdir(parents=True)
+    (tmp_path / "tools" / "package.json").write_text("{}")
+    (babel / "index.js").write_text("module.exports = { types: {} }")
+    ws = _project(tmp_path, "")
+    workspace.install(ws)
+    assert workspace.build(ws, workspace.materialise(ws, "baseline", {}), True)[1] is True
+    assert workspace.build(ws, workspace.materialise(ws, "plain", {}), False)[1] is False
 
 
 @needs_node

@@ -74,7 +74,7 @@ export function RemediationPanel({ scan }) {
           <div className="min-w-0">
             <h2 id="fix-heading" className="text-lg font-semibold">Fix and verify</h2>
             <p className="max-w-2xl text-sm text-slate-600">
-              Four agents trace each failure to its source line, group them by root cause, write patches and prove them by rebuilding and re-scanning.
+              Four agents trace failures to their source lines, group them by root cause, write patches and prove them by rebuilding and re-scanning.
             </p>
           </div>
         </div>
