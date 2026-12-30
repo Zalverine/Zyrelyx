@@ -221,6 +221,10 @@ def test_reaper_ends_a_run_whose_job_was_lost(db, monkeypatch):
     with session_scope() as s:
         s.get(RemediationRun, active_id).stage = "done"
     tasks.reap_stale_pages()
+    tasks.reap_stale_pages()
+    assert stage(lost_id) == "queued"  # the worker may be about to start it
+    monkeypatch.setattr(tasks, "utcnow", lambda: utcnow() + timedelta(seconds=30))
+    tasks.reap_stale_pages()
     assert stage(lost_id) == "failed"
 
 

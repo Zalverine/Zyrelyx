@@ -297,10 +297,10 @@ def remediate_task(self, run_id: str) -> None:
         workspace.trim(run_id)
 
 
-def _fail_run(run_id: str, why: str) -> None:
+def _fail_run(run_id: str, why: str, only_waiting: bool = False) -> None:
     with session_scope() as s:
         run = s.get(RemediationRun, run_id, with_for_update=True)
-        if run is None or run.stage in ("done", "failed"):
+        if run is None or run.stage in ("done", "failed") or (only_waiting and run.stage != "queued"):
             return
         run.stage = "failed"
         run.error = _clean(why)[:2000]
@@ -401,12 +401,21 @@ def reap_stale_pages() -> int:
         # (While a run is going, the worker holds the next job itself, so the queue looks empty.)
         busy = s.scalar(select(func.count()).select_from(RemediationRun).where(
             RemediationRun.stage.not_in(("queued", "done", "failed"))))
-        lost_runs = [] if busy or not _queue_is_empty("remediate") else list(s.scalars(
-            select(RemediationRun.id).where(RemediationRun.stage == "queued",
-                                            RemediationRun.created_at < now - timedelta(seconds=STALE_QUEUED_S))))
+        # It looks the same in the moment between the worker taking a job and starting it, so a run is
+        # lost only when it is still there on a later look.
+        lost_runs = []
+        for run in [] if busy or not _queue_is_empty("remediate") else s.scalars(
+                select(RemediationRun).where(RemediationRun.stage == "queued",
+                                             RemediationRun.created_at < now - timedelta(seconds=STALE_QUEUED_S))):
+            seen = (run.stats or {}).get("missing_since")
+            if not seen:
+                run.stats = {**(run.stats or {}), "missing_since": now.isoformat()}
+            elif seen < (now - timedelta(seconds=20)).isoformat():
+                lost_runs.append(run.id)
     enqueue_pages(ids)
     for run_id in overdue:
         _fail_run(run_id, "The fix worker stopped during this run. Start it again.")
     for run_id in lost_runs:
-        _fail_run(run_id, "The job queue lost this run before it started. Start it again.")
+        _fail_run(run_id, "The job queue lost this run before it started. Start it again.",
+                  only_waiting=True)
     return len(ids)
