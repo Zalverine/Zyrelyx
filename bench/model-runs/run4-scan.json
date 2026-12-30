@@ -1,0 +1,55 @@
+{
+ "id": "96d95c27d201",
+ "target_url": "http://sample-site:4173/",
+ "repo_url": null,
+ "label": "BrightCart demo",
+ "status": "done",
+ "max_pages": 60,
+ "created_at": "2026-12-23T16:03:37.548384+00:00",
+ "started_at": "2026-12-23T16:03:37.579321+00:00",
+ "finished_at": "2026-12-23T16:04:31.869627+00:00",
+ "error": null,
+ "is_sample": true,
+ "metrics": {
+  "pages_total": 60,
+  "pages_done": 60,
+  "pages_failed": 0,
+  "pages_running": 0,
+  "pages_queued": 0,
+  "retried_pages": 0,
+  "elapsed_s": 54.29,
+  "pages_per_s": 1.105,
+  "avg_page_ms": 2792,
+  "p95_page_ms": 5029,
+  "avg_queue_wait_ms": 11051,
+  "workers": [
+   {
+    "name": "worker@f8b8091c0e63",
+    "pages": 17
+   },
+   {
+    "name": "worker@c3cab32445ee",
+    "pages": 16
+   },
+   {
+    "name": "worker@7f93d12bd17a",
+    "pages": 15
+   },
+   {
+    "name": "worker@ea43e32b9e89",
+    "pages": 12
+   }
+  ]
+ },
+ "findings": {
+  "violations": 3668,
+  "needs_review": 2,
+  "interaction_only": 365,
+  "by_impact": {
+   "moderate": 1346,
+   "serious": 1786,
+   "critical": 536
+  },
+  "rules": 10
+ }
+}

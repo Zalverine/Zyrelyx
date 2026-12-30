@@ -1,0 +1,190 @@
+# 1: Low colour contrast: design token --color-muted (#a3a3a3)
+# 2: Content outside landmark regions: wrapper at src/App.jsx:20:7
+# 7: Low colour contrast: design token --color-brand (#7fb3ff)
+# 8: Page language not declared
+# 10: Images without a text alternative in src/components/ProductCard.jsx
+# 11: Buttons or links with no accessible name in src/components/ProductCard.jsx
+# 12: Images without a text alternative in src/pages/ProductDetail.jsx
+# 13: Form fields without labels in src/pages/ProductDetail.jsx
+# 14: Heading levels skip in src/pages/BlogPost.jsx
+# 15: Images without a text alternative in src/pages/BlogPost.jsx
+# 16: Heading levels skip in src/pages/Home.jsx
+# 17: Images without a text alternative in src/pages/Home.jsx
+# 18: Form fields without labels in src/pages/Products.jsx
+# 19: Images without a text alternative in src/pages/About.jsx
+# 21: Images without a text alternative in src/pages/Help.jsx
+# 22: Form fields without labels in src/pages/Account.jsx
+diff --git a/index.html b/index.html
+index b93e0eb..52bcf8a 100644
+--- a/index.html
++++ b/index.html
+@@ -1,5 +1,5 @@
+ <!doctype html>
+-<html>
++<html lang="en">
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+diff --git a/src/App.jsx b/src/App.jsx
+index 48069a5..a2bff89 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -17,7 +17,7 @@ export default function App() {
+   return (
+     <>
+       <Header />
+-      <div className="container">
++      <main className="container">
+         <Routes>
+           <Route path="/" element={<Home />} />
+           <Route path="/products" element={<Products />} />
+@@ -31,7 +31,7 @@ export default function App() {
+           <Route path="/help" element={<Help />} />
+           <Route path="*" element={<h1>Page not found</h1>} />
+         </Routes>
+-      </div>
++      </main>
+       <Footer />
+     </>
+   )
+diff --git a/src/components/ProductCard.jsx b/src/components/ProductCard.jsx
+index 31b5c7c..f847bcd 100644
+--- a/src/components/ProductCard.jsx
++++ b/src/components/ProductCard.jsx
+@@ -5,8 +5,8 @@ import { Link } from 'react-router-dom'
+ export default function ProductCard({ product }) {
+   return (
+     <div className="card">
+-      <Link to={`/products/${product.id}`}>
+-        <img src={product.image} />
++      <Link to={`/products/${product.id}`} aria-label={`View details for ${product.name}`}>
++        <img src={product.image} alt={product.name} />
+       </Link>
+       <div className="card-body">
+         <div><b>{product.name}</b></div>
+diff --git a/src/pages/About.jsx b/src/pages/About.jsx
+index 288749a..a7aa033 100644
+--- a/src/pages/About.jsx
++++ b/src/pages/About.jsx
+@@ -3,7 +3,7 @@ export default function About() {
+   return (
+     <>
+       <h1>About BrightCart</h1>
+-      <img src="/img/team.svg" />
++      <img src="/img/team.svg" alt="Illustration of the team" />
+       <p>We are a small team making durable everyday goods since 2019.</p>
+       <p className="muted">Based in Lisbon and Pune.</p>
+     </>
+diff --git a/src/pages/Account.jsx b/src/pages/Account.jsx
+index 91937e1..336638d 100644
+--- a/src/pages/Account.jsx
++++ b/src/pages/Account.jsx
+@@ -6,7 +6,7 @@ export default function Account() {
+       <form className="form" onSubmit={(e) => e.preventDefault()}>
+         <input type="email" placeholder="Email" />
+         <input type="password" placeholder="Password" />
+-        <div><input type="checkbox" /> <span className="muted">Keep me signed in</span></div>
++        <div><label><input type="checkbox" /> <span className="muted">Keep me signed in</span></label></div>
+         <button className="btn" type="submit">Sign in</button>
+         <p className="muted">Forgot your password? Contact support.</p>
+       </form>
+diff --git a/src/pages/BlogPost.jsx b/src/pages/BlogPost.jsx
+index fdc0feb..2f5f967 100644
+--- a/src/pages/BlogPost.jsx
++++ b/src/pages/BlogPost.jsx
+@@ -9,9 +9,9 @@ export default function BlogPost() {
+     <article>
+       <h1>{post.title}</h1>
+       <p className="muted">{post.date} · 4 min read</p>
+-      <img src="/img/team.svg" />
++      <img src="/img/team.svg" alt="" />
+       <p>{post.excerpt} We wrote this guide after hearing the same question from customers every week.</p>
+-      <h5>What you will need</h5>
++      <h2>What you will need</h2>
+       <p>A gentle detergent, a drying rack and a little patience.</p>
+     </article>
+   )
+diff --git a/src/pages/Help.jsx b/src/pages/Help.jsx
+index 0975d6f..d3bcbf7 100644
+--- a/src/pages/Help.jsx
++++ b/src/pages/Help.jsx
+@@ -21,7 +21,7 @@ export default function Help() {
+           {open === i && (
+             <div>
+               <p className="muted">{f.a}</p>
+-              {f.img && <img src={f.img} />}
++              {f.img && <img src={f.img} alt="Size chart: S 36-38, M 40-42, L 44-46" />}
+             </div>
+           )}
+         </div>
+diff --git a/src/pages/Home.jsx b/src/pages/Home.jsx
+index f002c4b..50261ef 100644
+--- a/src/pages/Home.jsx
++++ b/src/pages/Home.jsx
+@@ -7,13 +7,13 @@ export default function Home() {
+   return (
+     <>
+       <div className="hero">
+-        <img src="/img/hero.svg" />
++        <img src="/img/hero.svg" alt="" />
+         <div className="hero-text">
+           <h1>Everyday goods, made well</h1>
+           <Link className="btn" to="/products">Shop the collection</Link>
+         </div>
+       </div>
+-      <h4>Bestsellers</h4>
++      <h2>Bestsellers</h2>
+       <p className="muted">Our most-loved pieces this season.</p>
+       <div className="grid">
+         {products.slice(0, 3).map((p) => <ProductCard key={p.id} product={p} />)}
+diff --git a/src/pages/ProductDetail.jsx b/src/pages/ProductDetail.jsx
+index e958e35..9c8244c 100644
+--- a/src/pages/ProductDetail.jsx
++++ b/src/pages/ProductDetail.jsx
+@@ -10,14 +10,14 @@ export default function ProductDetail() {
+     <>
+       <p className="muted"><Link to="/products">Shop</Link> / {product.category}</p>
+       <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
+-        <img src={product.image} width="420" />
++        <img src={product.image} width="420" alt={product.name} />
+         <div>
+           <h1>{product.name}</h1>
+           <p className="muted">${product.price} · Free returns within 30 days</p>
+-          <input type="number" defaultValue="1" style={{ width: 64 }} />{' '}
++          <input type="number" defaultValue="1" aria-label="Quantity" style={{ width: 64 }} />{' '}
+           <button className="btn">Add to cart</button>
+           <h2>Size guide</h2>
+-          <img src="/img/size-chart.svg" />
++          <img src="/img/size-chart.svg" alt="Size chart: S 36-38 M 40-42 L 44-46" />
+         </div>
+       </div>
+     </>
+diff --git a/src/pages/Products.jsx b/src/pages/Products.jsx
+index 4ff90b8..3ee125f 100644
+--- a/src/pages/Products.jsx
++++ b/src/pages/Products.jsx
+@@ -7,7 +7,8 @@ export default function Products() {
+     <>
+       <h1>Shop</h1>
+       <p className="muted">{products.length} products</p>
+-      <select style={{ marginBottom: 16 }}>
++      <label htmlFor="sort-select">Sort by </label>
++      <select id="sort-select" style={{ marginBottom: 16 }}>
+         <option>Featured</option>
+         <option>Price: low to high</option>
+         <option>Price: high to low</option>
+diff --git a/src/styles.css b/src/styles.css
+index 606b3ad..e440193 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -5,8 +5,8 @@
+  */
+ :root {
+   --color-text: #1d1d1f;
+-  --color-muted: #a3a3a3;
+-  --color-brand: #7fb3ff;
++  --color-muted: #757575;
++  --color-brand: #076cff;
+   --color-brand-text: #ffffff;
+   --color-surface: #ffffff;
+   --color-border: #e5e5e5;

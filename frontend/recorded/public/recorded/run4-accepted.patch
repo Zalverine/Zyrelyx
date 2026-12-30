@@ -1,0 +1,52 @@
+# 1: Low colour contrast: design token --color-muted (#a3a3a3)
+# 2: Content outside landmark regions: wrapper at src/App.jsx:20:7
+# 7: Low colour contrast: design token --color-brand (#7fb3ff)
+# 8: Page language not declared
+diff --git a/index.html b/index.html
+index b93e0eb..52bcf8a 100644
+--- a/index.html
++++ b/index.html
+@@ -1,5 +1,5 @@
+ <!doctype html>
+-<html>
++<html lang="en">
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+diff --git a/src/App.jsx b/src/App.jsx
+index 48069a5..a2bff89 100644
+--- a/src/App.jsx
++++ b/src/App.jsx
+@@ -17,7 +17,7 @@ export default function App() {
+   return (
+     <>
+       <Header />
+-      <div className="container">
++      <main className="container">
+         <Routes>
+           <Route path="/" element={<Home />} />
+           <Route path="/products" element={<Products />} />
+@@ -31,7 +31,7 @@ export default function App() {
+           <Route path="/help" element={<Help />} />
+           <Route path="*" element={<h1>Page not found</h1>} />
+         </Routes>
+-      </div>
++      </main>
+       <Footer />
+     </>
+   )
+diff --git a/src/styles.css b/src/styles.css
+index 606b3ad..e440193 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -5,8 +5,8 @@
+  */
+ :root {
+   --color-text: #1d1d1f;
+-  --color-muted: #a3a3a3;
+-  --color-brand: #7fb3ff;
++  --color-muted: #757575;
++  --color-brand: #076cff;
+   --color-brand-text: #ffffff;
+   --color-surface: #ffffff;
+   --color-border: #e5e5e5;

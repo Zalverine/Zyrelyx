@@ -114,7 +114,8 @@ function announcement(run) {
   return agent ? `${agent.label} agent running.` : ''
 }
 
-function RunView({ id }) {
+export function RunView({ id }) {
+  const recorded = !!useHealth()?.recorded // the read-only copy in docs/: nothing can be changed
   const [run, setRun] = useState(null)
   const [showLog, setShowLog] = useState(false)
 
@@ -189,7 +190,7 @@ function RunView({ id }) {
             <Icon name="download" /> Download every verified patch
           </a>}
           {!hasVerified && <p className="text-sm text-slate-700">No patch passed verification in this run, so there is nothing to download.</p>}
-          {hasVerified && <PullRequestButton run={run} canOpen={hasAccepted} onDone={refresh} />}
+          {hasVerified && !recorded && <PullRequestButton run={run} canOpen={hasAccepted} onDone={refresh} />}
         </div>
       )}
 
@@ -202,7 +203,7 @@ function RunView({ id }) {
               <p className="text-xs text-slate-600">{TIER[tier].blurb}</p>
             </div>
           </div>
-          {tier === 'approve' && !run.can_change && (
+          {tier === 'approve' && !run.can_change && !recorded && (
             <Notice>
               Another visitor started this run, so only they can approve or reject its patches.
               To try it yourself, <a href="#/" className="font-medium underline underline-offset-2">start your own scan</a> or press Run again.
@@ -390,7 +391,7 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
             {ver.before != null && ` · re-scan ${ver.before} → ${ver.after}`}
             {rc.decision === 'approved' && ' · approved'}
             {rc.decision === 'rejected' && ' · rejected by you'}
-            {also.length > 0 && ` · also fixes ${also.length} other root cause${also.length > 1 ? 's' : ''}`}
+            {also.length > 0 && ` · also ${rc.status === 'rejected' ? 'covers' : 'fixes'} ${also.length} other root cause${also.length > 1 ? 's' : ''}`}
           </span>
         </span>
         <span aria-hidden="true" className={`mt-0.5 text-slate-500 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}><Icon name="chevron" /></span>
@@ -402,7 +403,7 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
           {ver.reason && <p className="rounded-lg bg-red-50 p-3 text-red-800"><b>Rejected:</b> {ver.reason}</p>}
           {also.length > 0 && (
             <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
-              <b>Also fixes</b> (counted in the re-scan above):
+              {rc.status === 'rejected' ? <b>Would also have fixed:</b> : <><b>Also fixes</b> (counted in the re-scan above):</>}
               <ul className="mt-1 list-disc pl-5">
                 {also.map((o) => <li key={o.id}>{o.title} · {o.finding_count} failure{o.finding_count === 1 ? '' : 's'}</li>)}
               </ul>
