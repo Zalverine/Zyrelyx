@@ -322,3 +322,7 @@ More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
 - Models, through their public APIs: Google Gemini Flash, with Groq and OpenRouter as optional
   fallbacks.
 - Built with [Claude Code](https://claude.com/claude-code) as a coding assistant.
+
+## Licence
+
+[MIT](LICENSE). The third-party components above keep their own licences.
