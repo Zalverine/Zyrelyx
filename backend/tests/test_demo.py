@@ -261,3 +261,63 @@ def test_worker_ping_is_shared(client, monkeypatch):
     monkeypatch.setitem(main._workers, "until", 0.0)
     assert [client.get("/api/workers").json() for _ in range(3)] == [[{"name": "worker@1", "active": 1}]] * 3
     assert len(pings) == 1
+
+
+def _clear():
+    from app.db import RemediationRun, Scan, session_scope
+
+    with session_scope() as s:
+        for scan in s.query(Scan).filter(Scan.status.in_(("queued", "crawling"))):
+            scan.status = "cancelled"
+        for run in s.query(RemediationRun).filter(RemediationRun.stage.not_in(("done", "failed"))):
+            run.stage = "failed"
+
+
+def test_changing_the_visitor_id_does_not_get_around_the_limits(client, monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "MAX_ACTIVE_SCANS", 20)
+    monkeypatch.setattr(main, "MAX_ACTIVE_RUNS", 5)
+    _clear()
+    ids = iter(range(1000))
+
+    def scan(address):
+        headers = {"X-Visitor": f"{next(ids):032d}", **({"X-Real-IP": address} if address else {})}
+        return client.post("/api/scans", json={"url": "http://sample-site:4173/"}, headers=headers)
+
+    assert [scan("8.8.8.8").status_code for _ in range(8)] == [201] * 6 + [429] * 2
+    assert "your network" in scan("::ffff:8.8.8.8").json()["detail"]
+    assert scan("8.8.4.4").status_code == 201  # a judge somewhere else still gets in
+    # All addresses of one IPv6 customer count together.
+    assert [scan(f"2606:4700:4700::{i}").status_code for i in range(1, 8)] == [201] * 6 + [429]
+    # Unknown visitors are not one crowd: a proxy that hides addresses must not lock everyone out.
+    _clear()
+    for address in (None, "172.18.0.1", "127.0.0.1", "nonsense"):
+        assert [scan(address).status_code for _ in range(4)] == [201] * 4
+
+    def run(address):
+        return client.post(f"/api/scans/{_done_scan()}/remediations", json={},
+                           headers={"X-Visitor": f"{next(ids):032d}", "X-Real-IP": address}).status_code
+
+    assert [run("8.8.8.8") for _ in range(3)] == [201, 201, 429] and run("8.8.4.4") == 201
+    _clear()
+    assert scan("8.8.8.8").status_code == 201 and run("8.8.8.8") == 201  # finished work no longer counts
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)  # your own installation has no such limit
+    assert [scan("8.8.8.8").status_code for _ in range(8)] == [201] * 8
+    _clear()
+
+
+def test_addresses_are_not_stored_readably(client):
+    import hashlib
+
+    from app import main
+    from app.db import Owner, session_scope
+
+    scan_id = client.post("/api/scans", json={"url": "http://sample-site:4173/"},
+                          headers={"X-Real-IP": "9.9.9.9"}).json()["id"]
+    with session_scope() as s:
+        stored = s.get(Owner, main.NETWORK + scan_id).visitor
+    assert stored not in ("9.9.9.9", hashlib.sha256(b"9.9.9.9").hexdigest(), hashlib.sha256(b"9.9.9.9/32").hexdigest())
+    # A network row never makes anybody the owner.
+    assert client.get(f"/api/scans/{scan_id}").json()["can_change"] is False
+    _clear()
