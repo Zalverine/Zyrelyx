@@ -66,8 +66,10 @@ function DemoNotice() {
 }
 
 function WorkerPill() {
-  const { data } = usePoll(api.workers, [], 5000)
-  const all = data || []
+  const { data, error } = usePoll(api.workers, [], 5000)
+  // After a failed request the last answer may be out of date, so it is not shown as current.
+  const known = !error && data
+  const all = known || []
   // Browser workers crawl pages; the remediator runs the fix agents.
   const workers = all.filter((w) => !w.name.startsWith('remediator@'))
   const busy = workers.filter((w) => w.active > 0).length
@@ -81,8 +83,9 @@ function WorkerPill() {
         <span className={`relative inline-flex h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
       </span>
       <span>
-        {workers.length} browser worker{workers.length === 1 ? '' : 's'}
-        <span className="hidden sm:inline"> · {busy} busy</span>
+        {known ? `${workers.length} browser worker${workers.length === 1 ? '' : 's'}`
+          : error ? 'No connection, retrying…' : 'Checking workers…'}
+        {known && <span className="hidden sm:inline"> · {busy} busy</span>}
         {agents > 0 && <span className="hidden md:inline"> · fix agents ready</span>}
       </span>
     </p>
@@ -228,7 +231,7 @@ function NewScan({ onCreated }) {
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm font-medium">
           Max pages
-          <input className={field} type="number" min="1" max={maxLimit} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
+          <input className={field} type="number" required min="1" max={maxLimit} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
         </label>
         <label className="block text-sm font-medium">
           Label <span className="font-normal text-slate-600">(optional)</span>

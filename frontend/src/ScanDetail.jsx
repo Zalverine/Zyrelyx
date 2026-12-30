@@ -43,7 +43,6 @@ export function ScanDetail({ id }) {
 
   return (
     <div className="space-y-6">
-      <p role="status" className="sr-only">{announcement(scan)}</p>
       <ScanHeader scan={scan} onCancel={cancel} />
       {error && <Notice>Updates have paused: {error.message} Showing the last known state.</Notice>}
       {scan.status === 'failed' && (
@@ -60,6 +59,8 @@ export function ScanDetail({ id }) {
       )}
       {scan.status === 'done' && <RemediationPanel scan={scan} />}
       <Results scan={scan} groups={groups} />
+      {/* Last, because the first child would push the visible content down. */}
+      <p role="status" className="sr-only">{announcement(scan)}</p>
     </div>
   )
 }

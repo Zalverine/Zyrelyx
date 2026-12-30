@@ -102,7 +102,10 @@ class NetGuard:
                     log.info("refused %s:%s: %s", host, port, exc)
                 except (OSError, asyncio.TimeoutError) as exc:
                     code = UNREACHABLE
-                    self.failures[host] = f"could not connect to {host} ({type(exc).__name__})"
+                    why = ("it refused the connection" if isinstance(exc, ConnectionRefusedError)
+                           else "it did not answer in time" if isinstance(exc, TimeoutError)
+                           else "the connection failed")
+                    self.failures[host] = f"could not connect to {host}: {why}"
             writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
             await writer.drain()
             if upstream:
