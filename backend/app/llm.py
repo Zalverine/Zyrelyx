@@ -156,7 +156,7 @@ ANSWER_LIMIT_S = 60
 OVERLOAD_COOLDOWN_S = 120
 # No new request for one question after this long. With five models that hang, one file could
 # otherwise hold the only fix worker for more than ten minutes.
-CALL_BUDGET_S = float(os.getenv("LLM_CALL_BUDGET_S", "150"))
+CALL_BUDGET_S = float(os.getenv("LLM_CALL_BUDGET_S", "90"))
 ATTEMPTS = 3  # passes over the whole provider chain, with a pause between them
 
 

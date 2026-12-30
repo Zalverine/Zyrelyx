@@ -128,7 +128,7 @@ def test_models_that_hang_do_not_hold_the_worker(model, monkeypatch):
     monkeypatch.setattr(llm, "_post", hang)
     with pytest.raises(llm.LLMUnavailable) as exc:
         llm.complete_json("s", "p")
-    assert exc.value.reason == "busy" and len(model.calls) == 4 and now[0] == 180
+    assert exc.value.reason == "busy" and len(model.calls) == 3 and now[0] == 135
 
 
 def _question(first_id, pages=("/",)):

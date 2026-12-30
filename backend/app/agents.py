@@ -930,8 +930,8 @@ def run_remediation(run_id: str) -> None:
         skip = None
         if problem in MODEL_PROBLEMS:
             skip = MODEL_PROBLEMS[problem]
-        elif failed_in_row >= 3:
-            skip = ("The model service failed for three files in a row, so this file was skipped. Run the fix "
+        elif failed_in_row >= 2:
+            skip = ("The model service failed for two files in a row, so this file was skipped. Run the fix "
                     "again later: answers already received are cached, so only the skipped files are asked again.")
         elif time.monotonic() > model_deadline:
             skip = ("The time allowed for model calls in one run was used up, so this file was skipped. Run the fix "
