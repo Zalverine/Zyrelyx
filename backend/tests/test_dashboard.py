@@ -19,6 +19,7 @@ pytestmark = pytest.mark.integration
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 LONG_URL = "https://example.com/" + "a-long-path-without-a-break" * 5
+LONG_FILE = "src/components/navigation/ResponsiveNavigationHeader.jsx:18:11"
 NOW = "2026-12-24T10:00:00+00:00"
 
 SCAN = {
@@ -44,7 +45,7 @@ RUN = {
               "verification": {"violations_before": 3, "violations_after": 1, "rounds": 1},
               "model": {"calls": 1, "cached": 0, "configured": ["gemini"], "problem": None}},
     "root_causes": [
-        {"id": 7, "title": "Images without alt text", "status": "verified", "tier": "approve", "decision": None,
+        {"id": 7, "title": f"Images without alt text in {LONG_FILE}", "status": "verified", "tier": "approve", "decision": None,
          "finding_count": 2, "page_count": 1, "rules": ["image-alt"], "explanation": "Adds alt text.",
          "verification": {"before": 2, "after": 0}, "locations": [{"src": "src/App.jsx:1:1", "count": 2}],
          "diff": "--- a/src/App.jsx\n+++ b/src/App.jsx\n@@ -1 +1 @@\n-<img>\n+<img alt=\"\">", "samples": []},
@@ -87,9 +88,9 @@ def dashboard(site, browser):
     """Opens a view of the dashboard on fixed data."""
     contexts = []
 
-    def open_view(route="", width=1280, **state):
+    def open_view(route="", width=1280, run_state=None, **state):
         scan = {**SCAN, **state}
-        run = json.loads(json.dumps(RUN))
+        run = {**json.loads(json.dumps(RUN)), **(run_state or {})}
 
         def answer(r):
             path = r.request.url.split("/api/", 1)[1]
@@ -149,6 +150,9 @@ def test_our_own_scanner_finds_nothing_and_nothing_is_cut_off(dashboard, route, 
     assert [(v["id"], [n["target"] for n in v["nodes"]]) for v in _run_axe(page)["violations"]] == []
     # 320 px is a 1280 px window at 400% zoom: no sideways scrolling, and no control past the edge.
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # Cards hide what sticks out, so text that is too wide for its button would be cut off.
+    assert page.evaluate("""() => [...document.querySelectorAll('main button')]
+        .filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.innerText)""") == []
     assert page.evaluate("""() => [...document.querySelectorAll('a, button, input')]
         .filter((e) => e.getBoundingClientRect().right > innerWidth).map((e) => e.outerHTML.slice(0, 120))""") == []
 
@@ -193,4 +197,21 @@ def test_focus_is_not_lost_when_a_button_does_its_work(dashboard):
 def test_results_are_announced(dashboard):
     page = dashboard("scans/s1")
     said = page.get_by_role("status").all_inner_texts()
-    assert said == ["Scan finished: 3 violations found.", "Fix run finished: violations went from 3 to 1."]
+    assert sorted(said) == ["Fix run finished: violations went from 3 to 1.", "Scan finished: 3 violations found."]
+
+
+def test_nothing_is_called_verified_before_the_run_has_finished(dashboard):
+    causes = [{**RUN["root_causes"][0], "id": 1, "tier": "safe", "status": "proposed", "verification": None},
+              {**RUN["root_causes"][0], "id": 2, "status": "pending", "verification": None}]
+    for stage in ("remediating", "failed"):
+        page = dashboard("scans/s1", run_state={"stage": stage, "root_causes": causes, "stats": {}})
+        text = page.get_by_role("region", name="Fix and verify").inner_text()
+        assert "Computed fixes" in text and "Fixes for the model to write" in text
+        assert "passed verification" not in text and "Waiting for your approval" not in text
+
+
+def test_hidden_announcements_do_not_push_the_page_down(dashboard):
+    page = dashboard("scans/s1")
+    gap = page.evaluate("""() => document.querySelector('main a[href="#/"]').getBoundingClientRect().top
+        - document.querySelector('main').getBoundingClientRect().top""")
+    assert gap < 45  # 32 px of padding, plus the line's own spacing

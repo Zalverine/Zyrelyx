@@ -4,7 +4,7 @@ const FIELDS = { url: 'Website URL', repo_url: 'Source repository', max_pages: '
 
 // An error in words a visitor can act on. The API's own messages are written for people already.
 function explain(status, detail) {
-  if (typeof detail === 'string') return detail
+  if (typeof detail === 'string') return detail.charAt(0).toUpperCase() + detail.slice(1)
   if (Array.isArray(detail)) {
     return detail.map((d) => `${FIELDS[d.loc?.at(-1)] || d.loc?.at(-1) || 'Input'}: ${d.msg}`).join('. ')
   }

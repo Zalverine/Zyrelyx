@@ -16,6 +16,13 @@ const TIER = {
   human: { label: 'Needs a person', icon: 'doc', tint: 'bg-violet-50 text-violet-700', blurb: 'No verified automatic fix: the explanation says what to do.' },
 }
 
+// The same groups in a run that has not finished, when nothing has been verified.
+const PLANNED = {
+  safe: { label: 'Computed fixes', blurb: 'Applied automatically if they pass verification.' },
+  approve: { label: 'Fixes for the model to write', blurb: 'They will wait for your approval if they pass verification.' },
+  human: { label: 'Needs a person', blurb: 'No automatic fix so far.' },
+}
+
 const STATUS = {
   verified: 'bg-emerald-700 text-white ring-emerald-700',
   partial: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
@@ -160,7 +167,6 @@ function RunView({ id }) {
 
   return (
     <div className="space-y-6">
-      <p role="status" className="sr-only">{announcement(run)}</p>
       <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
       {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker, which handles one run at a time.{run.ahead > 0 && ` ${run.ahead} run${run.ahead === 1 ? ' is' : 's are'} ahead of yours.`} This page updates by itself.</p>}
       {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
@@ -198,8 +204,8 @@ function RunView({ id }) {
           <div className="flex items-center gap-3">
             <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${TIER[tier].tint}`}><Icon name={TIER[tier].icon} /></span>
             <div>
-              <h3 className="text-sm font-semibold">{TIER[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length})</span></h3>
-              <p className="text-xs text-slate-600">{TIER[tier].blurb}</p>
+              <h3 className="text-sm font-semibold">{(run.stage === 'done' ? TIER : PLANNED)[tier].label} <span className="font-normal text-slate-600">({byTier[tier].length})</span></h3>
+              <p className="text-xs text-slate-600">{(run.stage === 'done' ? TIER : PLANNED)[tier].blurb}</p>
             </div>
           </div>
           {tier === 'approve' && !run.can_change && (
@@ -224,6 +230,7 @@ function RunView({ id }) {
           </ol>
         )}
       </div>
+      <p role="status" className="sr-only">{announcement(run)}</p>
     </div>
   )
 }
@@ -250,6 +257,7 @@ function TierList({ causes, mergedInto, canChange, onChange }) {
 function PullRequestButton({ run, canOpen, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const demo = useDemo()
   const pr = run.stats?.pull_request
   const source = run.stats?.source
   if (pr) {
@@ -268,6 +276,7 @@ function PullRequestButton({ run, canOpen, onDone }) {
       </>
     )
   }
+  if (demo) return <p className="text-xs text-slate-600">Pull requests are off on this public demo.</p>
   const github = source?.host === 'github.com'
   if (!github) {
     return <p className="text-xs text-slate-600">Run against a GitHub repository to open a pull request.</p>
@@ -384,7 +393,7 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
       <button ref={header} onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left focus-visible:-outline-offset-2 hover:bg-slate-50">
         <Badge className={STATUS[rc.status] || STATUS.pending}>{rc.status.replace('_', ' ')}</Badge>
         <span className="min-w-0 flex-1">
-          <span className="block font-medium">{rc.title}</span>
+          <span className="block font-medium [overflow-wrap:anywhere]">{rc.title}</span>
           <span className="text-xs text-slate-600">
             {rc.finding_count} failure{rc.finding_count === 1 ? '' : 's'} on {rc.page_count} page{rc.page_count === 1 ? '' : 's'} · {rc.rules.join(', ')}
             {ver.before != null && ` · re-scan ${ver.before} → ${ver.after}`}

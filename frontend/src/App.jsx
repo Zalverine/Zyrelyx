@@ -81,8 +81,8 @@ function WorkerPill() {
         <span className={`relative inline-flex h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
       </span>
       <span>
-        {workers.length} browser worker{workers.length === 1 ? '' : 's'}
-        <span className="hidden sm:inline"> · {busy} busy</span>
+        {data ? `${workers.length} browser worker${workers.length === 1 ? '' : 's'}` : 'Checking workers…'}
+        {data && <span className="hidden sm:inline"> · {busy} busy</span>}
         {agents > 0 && <span className="hidden md:inline"> · fix agents ready</span>}
       </span>
     </p>
@@ -228,7 +228,7 @@ function NewScan({ onCreated }) {
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-sm font-medium">
           Max pages
-          <input className={field} type="number" min="1" max={maxLimit} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
+          <input className={field} type="number" required min="1" max={maxLimit} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} />
         </label>
         <label className="block text-sm font-medium">
           Label <span className="font-normal text-slate-600">(optional)</span>

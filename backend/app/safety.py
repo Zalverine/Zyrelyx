@@ -51,10 +51,10 @@ def resolve_public(host: str, port: int | None = None) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:  # UnicodeError: a label too long for DNS
-        raise UnsafeURL(f"cannot resolve host {host!r}") from exc
+        raise UnsafeURL(f"no website was found at {host!r}. Check the address") from exc
     addresses = list(dict.fromkeys(info[4][0] for info in infos))
     if not addresses or not all(is_public_ip(a) for a in addresses):
-        raise UnsafeURL(f"host {host!r} resolves to a private or reserved address")
+        raise UnsafeURL(f"{host!r} is a private or reserved address, and only public websites can be scanned")
     return addresses
 
 
@@ -100,7 +100,7 @@ def check_url(url: str) -> str:
     if parsed.scheme not in ("http", "https"):
         raise UnsafeURL("only http and https URLs can be scanned")
     if not host or re.search(r"[\s\x00-\x1f\\\\]", parsed.netloc):
-        raise UnsafeURL("URL has no host")
+        raise UnsafeURL("that is not a web address. Try one like https://example.com")
     if parsed.username is not None or parsed.password is not None:
         raise UnsafeURL("URLs with credentials are not allowed")
     if host not in ALLOWED_PRIVATE_HOSTS:
