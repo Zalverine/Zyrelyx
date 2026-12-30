@@ -9,5 +9,9 @@
 # See deploy/LAPTOP.md.
 services:
   caddy:
+    environment:
+      # Only this machine can reach the port, and Tailscale puts the visitor's address in
+      # X-Forwarded-For itself, replacing what the visitor sent.
+      TRUSTED_PROXIES: private_ranges
     ports: !override
       - "127.0.0.1:${TUNNEL_PORT:-8088}:80"

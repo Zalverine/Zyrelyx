@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import ipaddress
 import logging
+import os
 import statistics
 import threading
 import time
@@ -19,8 +22,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .celery_app import celery_app
 from .config import (
-    CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, MAX_SCANS_PER_VISITOR,
-    PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
+    CORS_ORIGINS, DEMO_REPOS, MAX_ACTIVE_RUNS, MAX_ACTIVE_SCANS, MAX_PAGES_LIMIT, MAX_RUNS_PER_ADDRESS,
+    MAX_SCANS_PER_ADDRESS, MAX_SCANS_PER_VISITOR, PUBLIC_DEMO, SAMPLE_SITE_HOSTS,
 )
 from .db import Finding, Owner, Page, RemediationRun, RootCause, Scan, init_db, session_scope, utcnow
 from .safety import UnsafeURL, check_url, origin_of
@@ -82,13 +85,37 @@ def health() -> dict:
 Visitor = Header(default=None, alias="X-Visitor", max_length=100)
 
 
+# Set by Caddy (deploy/Caddyfile), which replaces whatever the client sent.
+Address = Header(default=None, alias="X-Real-IP", max_length=100)
+
+NETWORK = "net:"  # marks an owner row that holds a network, not a visitor
+_address_key = os.urandom(32)  # new at every start, so stored hashes can't be traced back to addresses
+
+
+def _network(address: str | None) -> str | None:
+    """A hash of the visitor's network, or None when it is not known: then only the other limits
+    apply, because one shared limit for everybody would lock visitors out."""
+    try:
+        ip = ipaddress.ip_address(address or "")
+    except ValueError:
+        return None
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if not PUBLIC_DEMO or not ip.is_global:
+        return None
+    # One IPv6 customer gets at least a /64, so single addresses would limit nobody.
+    network = ipaddress.ip_network(f"{ip}/{32 if ip.version == 4 else 64}", strict=False)
+    return hmac.new(_address_key, str(network).encode(), hashlib.sha256).hexdigest()
+
+
 def _visitor_hash(visitor: str) -> str:
     return hashlib.sha256(visitor.encode()).hexdigest()
 
 
-def _claim(s, item_id: str, visitor: str | None) -> None:
+def _claim(s, item_id: str, visitor: str | None, network: str | None) -> None:
     if visitor and len(visitor) >= 16:
         s.add(Owner(item_id=item_id, visitor=_visitor_hash(visitor)))
+    if network:
+        s.add(Owner(item_id=NETWORK + item_id, visitor=network))
 
 
 def _can_change(s, item_id: str, visitor: str | None) -> bool:
@@ -104,6 +131,14 @@ def _has(s, visitor: str | None, model, unfinished) -> int:
         return 0
     return s.scalar(select(func.count()).select_from(model).join(Owner, Owner.item_id == model.id)
                     .where(Owner.visitor == _visitor_hash(visitor), unfinished))
+
+
+def _from_network(s, network: str | None, model, unfinished) -> int:
+    """How many unfinished scans or fix runs were started from this network."""
+    if not network:
+        return 0
+    return s.scalar(select(func.count()).select_from(model).join(Owner, Owner.item_id == NETWORK + model.id)
+                    .where(Owner.visitor == network, unfinished))
 
 
 def _one_at_a_time(s, name: str) -> None:
@@ -125,9 +160,10 @@ def _is_sample_scan(scan: Scan) -> bool:
 
 
 @app.post("/api/scans", status_code=201)
-def create_scan(body: ScanIn, visitor: str | None = Visitor) -> dict:
+def create_scan(body: ScanIn, visitor: str | None = Visitor, address: str | None = Address) -> dict:
     from . import workspace
 
+    network = _network(address)
     try:
         url = check_url(body.url)
     except UnsafeURL as exc:
@@ -148,6 +184,10 @@ def create_scan(body: ScanIn, visitor: str | None = Visitor) -> dict:
         if MAX_SCANS_PER_VISITOR and _has(s, visitor, Scan, Scan.status.in_(("queued", "crawling"))) >= MAX_SCANS_PER_VISITOR:
             raise HTTPException(429, f"You already have {MAX_SCANS_PER_VISITOR} scans running. "
                                      "Wait for one to finish, or cancel it.")
+        if MAX_SCANS_PER_ADDRESS and _from_network(
+                s, network, Scan, Scan.status.in_(("queued", "crawling"))) >= MAX_SCANS_PER_ADDRESS:
+            raise HTTPException(429, f"{MAX_SCANS_PER_ADDRESS} scans from your network are already running. "
+                                     "Try again in a minute, or open a finished scan from the list.")
         scan = Scan(
             target_url=url,
             origin=origin_of(url),
@@ -161,7 +201,7 @@ def create_scan(body: ScanIn, visitor: str | None = Visitor) -> dict:
         s.add(page)
         s.flush()
         page_id, summary = page.id, _scan_summary(scan)
-        _claim(s, scan.id, visitor)
+        _claim(s, scan.id, visitor, network)
     try:
         _enqueue(scan_page_task, page_id)
     except HTTPException:
@@ -417,9 +457,11 @@ def _run_out(run: RemediationRun, with_causes: bool = True) -> dict:
 
 
 @app.post("/api/scans/{scan_id}/remediations", status_code=201)
-def start_remediation(scan_id: str, body: RemediationIn, visitor: str | None = Visitor) -> dict:
+def start_remediation(scan_id: str, body: RemediationIn, visitor: str | None = Visitor,
+                      address: str | None = Address) -> dict:
     from . import workspace
 
+    network = _network(address)
     with session_scope() as s:
         scan = s.get(Scan, scan_id)
         if scan is None:
@@ -456,11 +498,14 @@ def start_remediation(scan_id: str, body: RemediationIn, visitor: str | None = V
                                          "finished one.")
         if _has(s, visitor, RemediationRun, unfinished):
             raise HTTPException(429, "Your other fix run is not finished yet. This demo runs one at a time per visitor.")
+        if MAX_RUNS_PER_ADDRESS and _from_network(s, network, RemediationRun, unfinished) >= MAX_RUNS_PER_ADDRESS:
+            raise HTTPException(429, f"{MAX_RUNS_PER_ADDRESS} fix runs from your network are not finished yet. "
+                                     "Try again in a few minutes.")
         run = RemediationRun(scan_id=scan_id, repo_url=repo_url, events=[], stats={})
         s.add(run)
         s.flush()
         out = _run_out(run, with_causes=False)
-        _claim(s, run.id, visitor)
+        _claim(s, run.id, visitor, network)
     try:
         _enqueue(remediate_task, out["id"])
     except HTTPException:

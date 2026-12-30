@@ -33,6 +33,10 @@ DEMO_REPOS = set(_list("DEMO_REPOS"))
 MAX_ACTIVE_SCANS = int(os.getenv("MAX_ACTIVE_SCANS", "0"))
 # Of those, how many one visitor may have (public demo only; 0 = no limit).
 MAX_SCANS_PER_VISITOR = int(os.getenv("MAX_SCANS_PER_VISITOR", "2"))
+# A visitor id is easy to change, so one network address has a limit too (public demo only;
+# 0 = no limit). Higher, because several people can share an address.
+MAX_SCANS_PER_ADDRESS = int(os.getenv("MAX_SCANS_PER_ADDRESS", "6"))
+MAX_RUNS_PER_ADDRESS = int(os.getenv("MAX_RUNS_PER_ADDRESS", "2"))
 
 # Fix runs that may be queued or running at once (0 = no limit). There is one fix worker, so on a
 # public demo a long queue only makes every visitor wait.
