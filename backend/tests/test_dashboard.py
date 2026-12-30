@@ -215,3 +215,14 @@ def test_hidden_announcements_do_not_push_the_page_down(dashboard):
     gap = page.evaluate("""() => document.querySelector('main a[href="#/"]').getBoundingClientRect().top
         - document.querySelector('main').getBoundingClientRect().top""")
     assert gap < 45  # 32 px of padding, plus the line's own spacing
+
+
+def test_lost_connection_is_not_shown_as_ready(dashboard):
+    page = dashboard()
+    header = page.get_by_role("banner")
+    header.get_by_text("1 browser worker").wait_for()
+    page.route("**/api/workers", lambda r: r.fulfill(status=502, body="bad gateway"))
+    header.get_by_text("No connection, retrying…").wait_for()
+    assert header.get_by_text("1 browser worker").count() == 0
+    page.unroute("**/api/workers")
+    header.get_by_text("1 browser worker").wait_for()
