@@ -305,8 +305,9 @@ scripts/       The benchmark script
 - Fixes work on Vite projects with React JSX that npm can install. pnpm workspaces and catalogs, and
   frameworks such as Next.js, are refused with a message that says so. Scanning works on public
   sites that need no login.
-- Only HTML elements written in the project's own JSX are traced. Elements that a component library
-  makes, such as MUI's, are found but not traced, so they get no patch.
+- An element made inside a component library, such as MUI, is traced to the line that uses the
+  component. Some of those can only be fixed in the library, and the verifier rejects patches that
+  change nothing.
 - Every fix result above is from the bundled shop, whose defects were planted on purpose. Fixes
   have not been measured on other projects.
 - Automated checks cover part of WCAG. Passing them is not full conformance.

@@ -168,6 +168,11 @@ re-scanned with the same scanner as the crawl. Each finding then carries its sou
 ancestors' lines. The ancestors matter for problems fixed in a parent, such as a missing `main`.
 The tags exist only in this throwaway build and never reach a patch.
 
+Component libraries render elements that have no JSX in the project. So each component the project
+uses also gets a mark with its place, under a symbol in its props, where neither React nor the
+library looks. From an element without a tag, the scanner walks up React's own tree to the nearest
+mark: the line that used the component.
+
 On the sample shop, 523 of 553 violations (95%) mapped to a source line. The rest sit on markup
 outside JSX, such as `<html>` in `index.html`, and are matched by a fingerprint of the rule, page,
 position-free selector and element skeleton.

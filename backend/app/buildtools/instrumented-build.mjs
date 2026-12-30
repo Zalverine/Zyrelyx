@@ -7,6 +7,11 @@
 // element with data-a11y-src="<file>:<line>:<col>". Scanning that build tells us
 // exactly which line of source produced each failing element.
 //
+// Elements a component library renders have no JSX in the project, only the component that asked
+// for them. So each <Component> also gets a mark with its place, under a symbol in its props:
+// neither React nor a library looks at symbols there, so the page behaves the same, and the
+// scanner finds the mark by walking up from an element through React's own tree.
+//
 // The site is built for "/", unless the scanned page (A11YPILOT_ENTRY) is under the project's own
 // `base`, as on GitHub Pages: then for that base, in the folder of that name.
 //
@@ -34,6 +39,13 @@ async function loadBabel() {
   }
 }
 
+const MARK = `function __a11yMark(el, src, name) {
+  try { el.props[Symbol.for('a11ypilot.src')] = { src, name } } catch {}
+  return el
+}`
+
+const nameOf = (n) => (n.type === 'JSXMemberExpression' ? `${nameOf(n.object)}.${n.property.name}` : n.name)
+
 function sourceTagPlugin(babel) {
   const t = babel.types
   return {
@@ -44,6 +56,7 @@ function sourceTagPlugin(babel) {
       if (!/\.(jsx|tsx)$/.test(file) || file.includes('node_modules')) return null
       const rel = path.relative(root, file).split(path.sep).join('/')
       const parserPlugins = file.endsWith('.tsx') ? ['jsx', 'typescript'] : ['jsx']
+      const marked = new WeakSet()
       const result = await babel.transformAsync(code, {
         filename: file,
         babelrc: false,
@@ -53,6 +66,27 @@ function sourceTagPlugin(babel) {
         plugins: [
           () => ({
             visitor: {
+              Program: {
+                exit(p) {
+                  if (marked.has(p.node)) p.node.body.push(babel.template.statement.ast(MARK))
+                },
+              },
+              JSXElement: {
+                exit(p) {
+                  const { name, loc } = p.node.openingElement
+                  if (marked.has(p.node) || !loc) return
+                  if (name.type !== 'JSXMemberExpression' && !(name.type === 'JSXIdentifier' && /^[A-Z_$]/.test(name.name))) return
+                  marked.add(p.node)
+                  marked.add(p.scope.getProgramParent().path.node)
+                  const call = t.callExpression(t.identifier('__a11yMark'), [
+                    p.node,
+                    t.stringLiteral(`${rel}:${loc.start.line}:${loc.start.column + 1}`),
+                    t.stringLiteral(nameOf(name)),
+                  ])
+                  const inJsx = p.parentPath.isJSXElement() || p.parentPath.isJSXFragment() || p.parentPath.isJSXAttribute()
+                  p.replaceWith(inJsx ? t.jsxExpressionContainer(call) : call)
+                },
+              },
               JSXOpeningElement(p) {
                 const name = p.node.name
                 if (name.type !== 'JSXIdentifier' || !/^[a-z]/.test(name.name)) return
