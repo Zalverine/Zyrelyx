@@ -530,7 +530,7 @@ def read_fixes(data: dict) -> dict[int, dict]:
 
 
 def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[str, str],
-                   only_remembered: bool = False) -> tuple[dict, dict]:
+                   only_remembered: bool = False, notify=lambda msg: None) -> tuple[dict, dict]:
     """One model call for every root cause in one file. Returns ({rc id: fix}, call info).
 
     The answer is remembered for the same code with failures in the same places. So the question
@@ -563,7 +563,8 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
         lines.append("\nFor landmark root causes, the location is the outermost wrapper element whose content "
                      "is not inside any landmark. Make that wrapper the right landmark element.")
     result = llm.complete_json(SYSTEM_PROMPT, "\n".join(lines), images[:4], purpose=f"remediate:{file}",
-                               check=read_fixes, remember_as=remember_as, only_remembered=only_remembered)
+                               check=read_fixes, remember_as=remember_as, only_remembered=only_remembered,
+                               notify=notify)
     fixes = {ids[n]: {**fx, "fixed_by": ids.get(fx["fixed_by"])}
              for n, fx in read_fixes(result.data).items() if n in ids}
     return fixes, {"provider": result.provider, "model": result.model, "cached": result.cached,
@@ -936,7 +937,8 @@ def run_remediation(run_id: str) -> None:
             skip = ("The time allowed for model calls in one run was used up, so this file was skipped. Run the fix "
                     "again later: answers already received are cached, so only the skipped files are asked again.")
         try:
-            got, info = model_fix_file(file, items, sources, only_remembered=skip is not None)
+            got, info = model_fix_file(file, items, sources, only_remembered=skip is not None,
+                                       notify=lambda msg, file=file: run.event("remediating", f"{file}: {msg}"))
             calls += 1
             cached += info["cached"]
             if not info["cached"]:

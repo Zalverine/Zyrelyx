@@ -152,11 +152,25 @@ GEMINI_API_URL = os.getenv("GEMINI_API_URL", "https://generativelanguage.googlea
 
 # One slow request must not hold a run for long: fixes usually take 5-20 s.
 TIMEOUT = httpx.Timeout(float(os.getenv("LLM_TIMEOUT_S", "45")), connect=10)
+ANSWER_LIMIT_S = 60
 OVERLOAD_COOLDOWN_S = 120
 # No new request for one question after this long. With five models that hang, one file could
 # otherwise hold the only fix worker for more than ten minutes.
 CALL_BUDGET_S = float(os.getenv("LLM_CALL_BUDGET_S", "150"))
 ATTEMPTS = 3  # passes over the whole provider chain, with a pause between them
+
+
+def _post(url: str, **options) -> httpx.Response:
+    """httpx.post with a limit on the whole answer: httpx's own timeout starts again with every
+    byte, so a connection that trickles would hold the only fix worker for ever."""
+    until = time.monotonic() + ANSWER_LIMIT_S
+    with httpx.stream("POST", url, **options) as r:
+        body = bytearray()
+        for chunk in r.iter_bytes():
+            body += chunk
+            if time.monotonic() > until:
+                raise httpx.ReadTimeout("the answer took too long", request=r.request)
+        return httpx.Response(r.status_code, content=bytes(body), request=r.request)
 
 
 class Gemini(Provider):
@@ -224,7 +238,7 @@ class Gemini(Provider):
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
         }
         url = f"{GEMINI_API_URL}/v1beta/models/{model}:generateContent"
-        r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=TIMEOUT)
+        r = _post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=TIMEOUT)
         _check_key("Gemini", r)
         # The quota's name is far into a long message, so look at all of it, not the logged excerpt.
         if r.status_code == 429 and re.search(r"per_?day|limit: 0\b", r.text, re.I):
@@ -252,7 +266,7 @@ class OpenAICompatible(Provider):
                 {"role": "user", "content": prompt},
             ],
         }
-        r = httpx.post(
+        r = _post(
             f"{self.base_url}/chat/completions",
             json=body,
             headers={"Authorization": f"Bearer {self.key}"},
@@ -320,11 +334,13 @@ def _cache_key(system: str, prompt: str, images: list[str]) -> str:
 
 
 def complete_json(system: str, prompt: str, images: list[str] | None = None, purpose: str = "",
-                  check=None, remember_as: str | None = None, only_remembered: bool = False) -> LLMResult:
+                  check=None, remember_as: str | None = None, only_remembered: bool = False,
+                  notify=lambda msg: None) -> LLMResult:
     """Ask the first provider that answers. check(data) raises ValueError when the answer is JSON
     but not usable; the next model is asked then, and the bad answer is not cached.
     remember_as: what the answer depends on, when the prompt also holds details that vary.
-    only_remembered: use an earlier answer or raise LLMUnavailable; ask nobody."""
+    only_remembered: use an earlier answer or raise LLMUnavailable; ask nobody.
+    notify(msg) hears what a person would otherwise wait for without knowing."""
     images = images or []
     key = _cache_key(system, prompt, images) if remember_as is None else _cache_key(system, remember_as, [])
     with session_scope() as s:
@@ -346,6 +362,7 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
     chain = providers()
     if not chain:
         raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)", "no_key")
+    notify("asking the AI model")
     errors: list[str] = []
     gone: dict[str, str] = {}  # providers another try cannot help, and why
     started = time.monotonic()
@@ -380,6 +397,7 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
         if time.monotonic() - started > CALL_BUDGET_S:
             break
         if attempt < ATTEMPTS - 1:
+            notify(f"the AI models are busy, trying again in {20 * (attempt + 1)} seconds")
             time.sleep(20 * (attempt + 1))  # every provider failed: back off, then try the chain again
     raise LLMUnavailable("; ".join(errors[-3:]), "busy")
 

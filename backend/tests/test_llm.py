@@ -47,7 +47,7 @@ def model(monkeypatch):
         m.calls.append(url)
         return m.answers.pop(0) if len(m.answers) > 1 else m.answers[0]
 
-    monkeypatch.setattr(llm.httpx, "post", post)
+    monkeypatch.setattr(llm, "_post", post)
     monkeypatch.setattr(llm.time, "sleep", m.slept.append)
     monkeypatch.setattr(llm.Gemini, "skip_until", {})
     monkeypatch.setattr(llm.Gemini, "demoted_until", {})
@@ -125,7 +125,7 @@ def test_models_that_hang_do_not_hold_the_worker(model, monkeypatch):
         now[0] += 45
         raise httpx.ReadTimeout("no answer")
 
-    monkeypatch.setattr(llm.httpx, "post", hang)
+    monkeypatch.setattr(llm, "_post", hang)
     with pytest.raises(llm.LLMUnavailable) as exc:
         llm.complete_json("s", "p")
     assert exc.value.reason == "busy" and len(model.calls) == 4 and now[0] == 180
@@ -155,3 +155,36 @@ def test_the_same_code_is_asked_about_once(model):
     with pytest.raises(llm.LLMUnavailable):  # other code: nobody is asked, nothing is made up
         model_fix_file("src/A.jsx", _question(900), {"src/A.jsx": "changed"}, only_remembered=True)
     assert len(model.calls) == 1
+
+
+def test_an_answer_that_trickles_is_given_up(monkeypatch):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Trickle(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("content-length", "40" if self.path == "/slow" else "2")
+            self.end_headers()
+            try:
+                for _ in range(40 if self.path == "/slow" else 2):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Trickle)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(llm, "ANSWER_LIMIT_S", 0.5)
+    assert llm._post(url + "/ok", timeout=5).text == "xx"
+    started = time.monotonic()
+    with pytest.raises(httpx.ReadTimeout):
+        llm._post(url + "/slow", timeout=5)
+    assert time.monotonic() - started < 2
+    server.shutdown()
