@@ -23,6 +23,9 @@ before anything is proposed as a pull request.
 On the demo, only the browser that started a scan or fix run can cancel it or approve its patches.
 Start your own scan to try that.
 
+If the demo is offline, a [recorded run](https://zalverine.github.io/Zyrelyx/) shows a real result from
+December 23, 2026. It is read-only; how to publish or rebuild it is in [deploy/RECORDED.md](deploy/RECORDED.md).
+
 The demo fixes only the bundled shop. If it has no model key set, it applies the computed fixes
 and lists the rest for a person. To run everything yourself, see [Run it](#run-it).
 

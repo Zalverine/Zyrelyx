@@ -112,7 +112,7 @@ function ScanHeader({ scan, onCancel }) {
   )
 }
 
-function FindingsSummary({ findings: f, groups }) {
+export function FindingsSummary({ findings: f, groups }) {
   const total = f.violations
   const counts = IMPACT_KEYS.map((k) => [k, f.by_impact[k] || 0]).filter(([, n]) => n > 0)
   return (
@@ -178,7 +178,7 @@ function TopRules({ groups }) {
   )
 }
 
-function CrawlPerformance({ m }) {
+export function CrawlPerformance({ m }) {
   const max = Math.max(...(m.workers || []).map((w) => w.pages), 1)
   return (
     <Card aria-labelledby="perf-heading" className="p-6">
