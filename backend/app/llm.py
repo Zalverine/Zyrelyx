@@ -148,6 +148,8 @@ class NotFound(RuntimeError):
     pass
 
 
+GEMINI_API_URL = os.getenv("GEMINI_API_URL", "https://generativelanguage.googleapis.com")  # a stand-in, for tests
+
 # One slow request must not hold a run for long: fixes usually take 5-20 s.
 TIMEOUT = httpx.Timeout(float(os.getenv("LLM_TIMEOUT_S", "45")), connect=10)
 OVERLOAD_COOLDOWN_S = 120
@@ -221,7 +223,7 @@ class Gemini(Provider):
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
         }
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        url = f"{GEMINI_API_URL}/v1beta/models/{model}:generateContent"
         r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=TIMEOUT)
         _check_key("Gemini", r)
         # The quota's name is far into a long message, so look at all of it, not the logged excerpt.
@@ -318,11 +320,13 @@ def _cache_key(system: str, prompt: str, images: list[str]) -> str:
 
 
 def complete_json(system: str, prompt: str, images: list[str] | None = None, purpose: str = "",
-                  check=None) -> LLMResult:
+                  check=None, remember_as: str | None = None, only_remembered: bool = False) -> LLMResult:
     """Ask the first provider that answers. check(data) raises ValueError when the answer is JSON
-    but not usable; the next model is asked then, and the bad answer is not cached."""
+    but not usable; the next model is asked then, and the bad answer is not cached.
+    remember_as: what the answer depends on, when the prompt also holds details that vary.
+    only_remembered: use an earlier answer or raise LLMUnavailable; ask nobody."""
     images = images or []
-    key = _cache_key(system, prompt, images)
+    key = _cache_key(system, prompt, images) if remember_as is None else _cache_key(system, remember_as, [])
     with session_scope() as s:
         hit = s.get(LLMCache, key)
         if hit:
@@ -337,6 +341,8 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
             _log_call(purpose, result.provider, result.model, True, cached=True)
             return result
 
+    if only_remembered:
+        raise LLMUnavailable("no earlier answer")
     chain = providers()
     if not chain:
         raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)", "no_key")

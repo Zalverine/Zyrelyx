@@ -529,17 +529,28 @@ def read_fixes(data: dict) -> dict[int, dict]:
     return fixes
 
 
-def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[str, str]) -> tuple[dict, dict]:
-    """One model call for every root cause in one file. Returns ({rc id: fix}, call info)."""
+def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[str, str],
+                   only_remembered: bool = False) -> tuple[dict, dict]:
+    """One model call for every root cause in one file. Returns ({rc id: fix}, call info).
+
+    The answer is remembered for the same code with failures in the same places. So the question
+    numbers the root causes itself (their database ids are new in every run), and what differs
+    between two scans of one site, such as counts and example pages, is not part of the key.
+    """
+    items = sorted(items, key=lambda item: (item[1].family, item[1].key))
+    ids = {n: rc_id for n, (rc_id, _) in enumerate(items, 1)}
+    remember_as = json.dumps([file, sources[file], style_notes(sources), [
+        (c.family, sorted({f.rule for f in c.findings}), sorted({f.data.get("src") or "" for f in c.findings}))
+        for _, c in items]])
     lines = [f"File: {file}", "", _numbered(sources[file]), "", "Root causes in this file:"]
     images: list[str] = []
-    for rc_id, c in items:
+    for n, (_, c) in enumerate(items, 1):
         locs = Counter(f.data.get("src") for f in c.findings)
-        lines.append(f"\n- root_cause_id {rc_id} ({c.family}): {', '.join(sorted({f.rule for f in c.findings}))}")
+        lines.append(f"\n- root_cause_id {n} ({c.family}): {', '.join(sorted({f.rule for f in c.findings}))}")
         lines.append(f"  rule help: {c.findings[0].help}")
         lines.append(f"  {len(c.findings)} failing elements on {len({f.page for f in c.findings})} pages")
         lines.append("  source locations (line:col -> count): " + ", ".join(
-            f"{(loc or '?').split(':', 1)[-1]} x{n}" for loc, n in locs.most_common(8)))
+            f"{(loc or '?').split(':', 1)[-1]} x{times}" for loc, times in locs.most_common(8)))
         for sample in _evidence(c)["samples"][:4]:
             lines.append(f"  example on {sample['page']}: {sample['html'][:240]}")
             if sample["summary"]:
@@ -552,8 +563,9 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
         lines.append("\nFor landmark root causes, the location is the outermost wrapper element whose content "
                      "is not inside any landmark. Make that wrapper the right landmark element.")
     result = llm.complete_json(SYSTEM_PROMPT, "\n".join(lines), images[:4], purpose=f"remediate:{file}",
-                               check=read_fixes)
-    fixes = read_fixes(result.data)
+                               check=read_fixes, remember_as=remember_as, only_remembered=only_remembered)
+    fixes = {ids[n]: {**fx, "fixed_by": ids.get(fx["fixed_by"])}
+             for n, fx in read_fixes(result.data).items() if n in ids}
     return fixes, {"provider": result.provider, "model": result.model, "cached": result.cached,
                    "latency_ms": result.latency_ms, "images": len(images[:4])}
 
@@ -923,21 +935,22 @@ def run_remediation(run_id: str) -> None:
         elif time.monotonic() > model_deadline:
             skip = ("The time allowed for model calls in one run was used up, so this file was skipped. Run the fix "
                     "again later: answers already received are cached, so only the skipped files are asked again.")
-        if skip:
-            for rc_id, _ in items:
-                fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": skip}
-            if problem != "no_key":
-                why = skip.split(",")[0]
-                run.event("remediating", f"{file}: skipped ({why[0].lower()}{why[1:]})")
-            continue
         try:
-            got, info = model_fix_file(file, items, sources)
+            got, info = model_fix_file(file, items, sources, only_remembered=skip is not None)
             calls += 1
             cached += info["cached"]
-            failed_in_row, problem = 0, None
+            if not info["cached"]:
+                failed_in_row, problem = 0, None
             run.event("remediating", f"{file}: {len(items)} root causes, {info['provider']} {info['model']}"
                       + (" (cached)" if info["cached"] else f" in {info['latency_ms']} ms"))
         except llm.LLMUnavailable as exc:
+            if skip:
+                for rc_id, _ in items:
+                    fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": skip}
+                if problem != "no_key":
+                    why = skip.split(",")[0]
+                    run.event("remediating", f"{file}: skipped ({why[0].lower()}{why[1:]})")
+                continue
             got, info = None, None
             failed_in_row += 1
             problem = exc.reason

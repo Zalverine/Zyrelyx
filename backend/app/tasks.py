@@ -7,7 +7,7 @@ import time
 from bisect import bisect
 
 from celery.exceptions import SoftTimeLimitExceeded
-from celery.signals import worker_ready
+from celery.signals import task_failure, worker_ready
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import aliased
@@ -308,22 +308,45 @@ def _fail_run(run_id: str, why: str) -> None:
         run.events = [*run.events, {"t": None, "stage": "failed", "msg": _clean(why)[:300]}]
 
 
-def fail_interrupted_runs() -> int:
+def _restart_run(run_id: str) -> bool:
+    """Queue an interrupted run again, once: a run that brings its worker down must not loop."""
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id, with_for_update=True)
+        if run is None or run.stage in ("queued", "done", "failed"):
+            return False
+        if (run.stats or {}).get("restarted"):
+            return False
+        run.stage = "queued"
+        run.stats = {"restarted": True}
+        run.events = [{"t": 0.0, "stage": "queued", "msg": "The server restarted during this run, so it starts again"}]
+    remediate_task.delay(run_id)
+    return True
+
+
+def resume_interrupted_runs() -> int:
     """Called when the remediation worker starts. It is the only one and runs one task at a time,
     so a run that already left the queue belonged to a process that is gone."""
     with session_scope() as s:
         ids = list(s.scalars(select(RemediationRun.id).where(RemediationRun.stage.not_in(("queued", "done", "failed")))))
     for run_id in ids:
-        _fail_run(run_id, "The fix worker restarted during this run. Start it again.")
+        if not _restart_run(run_id):
+            _fail_run(run_id, "The fix worker restarted twice during this run. Start it again.")
     return len(ids)
+
+
+@task_failure.connect(sender=remediate_task)
+def _on_run_killed(args=None, **_) -> None:
+    """The run's process was killed (out of memory, or the hard time limit) and could not say so itself."""
+    if args:
+        _fail_run(args[0], "The fix worker ran out of memory or time during this run and was stopped.")
 
 
 @worker_ready.connect
 def _on_worker_ready(sender=None, **_) -> None:
     if str(getattr(sender, "hostname", "")).startswith("remediator@"):
-        n = fail_interrupted_runs()
+        n = resume_interrupted_runs()
         if n:
-            log.warning("marked %s interrupted remediation runs as failed", n)
+            log.warning("%s fix runs were interrupted by a restart", n)
 
 
 STALE_RUNNING_S = 90
