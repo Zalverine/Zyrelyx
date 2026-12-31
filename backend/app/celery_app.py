@@ -10,8 +10,10 @@ Reliability settings matter for the kill-a-worker demo:
 """
 
 from celery import Celery
+from celery.signals import celeryd_init
 
 from .config import REDIS_URL
+from .workspace import protect_secrets
 
 celery_app = Celery("a11ypilot", broker=REDIS_URL, backend=None, include=["app.tasks"])
 celery_app.conf.update(
@@ -27,3 +29,9 @@ celery_app.conf.update(
     task_routes={"remediate": {"queue": "remediate"}},
     beat_schedule={"reap-stale-pages": {"task": "reap_stale_pages", "schedule": 30.0}},
 )
+
+
+@celeryd_init.connect
+def _protect_secrets(**_) -> None:
+    # Before the pool and the scheduler fork, so every worker process inherits it.
+    protect_secrets()

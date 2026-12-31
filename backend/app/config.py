@@ -27,4 +27,10 @@ DEMO_REPOS = set(_list("DEMO_REPOS"))
 # Scans that may be queued or crawling at once (0 = no limit), so one visitor can't fill the queue.
 MAX_ACTIVE_SCANS = int(os.getenv("MAX_ACTIVE_SCANS", "0"))
 
+# Fix runs that may be queued or running at once (0 = no limit). There is one fix worker, so on a
+# public demo a long queue only makes every visitor wait.
+MAX_ACTIVE_RUNS = int(os.getenv("MAX_ACTIVE_RUNS", "0"))
+# Where the bundled sample site is served; a scan of it can be fixed without naming a repository.
+SAMPLE_SITE_HOSTS = set(_list("SAMPLE_SITE_HOSTS", "sample-site,localhost,127.0.0.1"))
+
 CORS_ORIGINS = _list("CORS_ORIGINS", "*")

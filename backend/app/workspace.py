@@ -2,7 +2,8 @@
 
 Untrusted code runs here (dependency installs and the project's own build), so this
 only happens inside the remediation worker container, which runs as a non-root user,
-has CPU and memory limits and holds no secrets except an optional GitHub token.
+and has CPU and memory limits. The worker holds the model keys and an optional GitHub token;
+project code gets an emptied environment and cannot read the worker's (see protect_secrets).
 Install scripts are disabled (`npm ci --ignore-scripts`).
 """
 
@@ -15,8 +16,10 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -53,23 +56,54 @@ def _clean_env(extra: dict | None = None) -> dict:
     env.setdefault("HOME", str(WORK_ROOT))
     env["NODE_ENV"] = env.get("NODE_ENV", "production")
     env["npm_config_update_notifier"] = "false"
+    env["GIT_TERMINAL_PROMPT"] = "0"  # a private or missing repository fails instead of asking for a login
     return {**env, **(extra or {})}
 
 
+def _redact(text: str) -> str:
+    """The clone URL can carry a token; keep it out of logs and out of errors shown in the dashboard."""
+    text = re.sub(r"(https?://)[^/\s@]+@", r"\1", text)
+    return text.replace(GITHUB_TOKEN, "***") if GITHUB_TOKEN else text
+
+
+def protect_secrets() -> None:
+    """Make this process's environment unreadable to the project code it builds.
+
+    That code runs as the same user, which is normally enough to read /proc/<pid>/environ of the
+    worker, where the model and GitHub keys are. A non-dumpable process closes that off (and
+    ptrace with it). Forked children inherit the setting; it resets on exec.
+    """
+    try:
+        import ctypes
+
+        PR_SET_DUMPABLE = 4
+        if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+            log.warning("could not protect the worker's environment from project code")
+    except (OSError, AttributeError):  # not Linux: development only
+        log.warning("could not protect the worker's environment from project code")
+
+
 def _run(cmd: list[str], cwd: Path, timeout: int = 600, env: dict | None = None) -> str:
-    log.info("run %s in %s", " ".join(cmd), cwd)
-    proc = subprocess.run(
-        cmd,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        env=_clean_env(env),
-    )
+    log.info("run %s in %s", _redact(" ".join(cmd)), cwd)
+    name = _redact(" ".join(cmd[:3]))
+    # Its own process group, so a timeout also ends whatever the project's scripts started.
+    proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace", env=_clean_env(env), start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except BaseException as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise WorkspaceError(f"{name} did not finish within {timeout} s") from None
+        raise
     if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout)[-1500:]
-        raise WorkspaceError(f"{' '.join(cmd[:3])} failed: {tail}", (proc.stderr or "") + (proc.stdout or ""))
-    return proc.stdout
+        tail = _redact((stderr or stdout)[-1500:])
+        raise WorkspaceError(f"{name} failed: {tail}", _redact(stderr + stdout))
+    return stdout
 
 
 def is_sample(repo_url: str | None) -> bool:
@@ -109,15 +143,30 @@ class Workspace:
         for path in self.pristine.rglob("*"):
             if any(part in IGNORED_DIRS for part in path.relative_to(self.pristine).parts):
                 continue
-            if path.is_file() and path.suffix in SOURCE_SUFFIXES:
+            # A link can point outside the project; whatever it points to inside is listed anyway.
+            if path.suffix not in SOURCE_SUFFIXES or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                path.read_bytes().decode()
+            except UnicodeDecodeError:
+                continue  # a patch would re-encode, and so damage, a file that is not UTF-8
+            if path.resolve().is_relative_to(self.pristine.resolve()):
                 out.append(str(path.relative_to(self.pristine)))
         return sorted(out)
 
-    def read(self, rel: str) -> str:
+    def _path(self, rel: str) -> Path:
         path = (self.pristine / rel).resolve()
-        if not str(path).startswith(str(self.pristine.resolve())):
+        if not path.is_relative_to(self.pristine.resolve()):
             raise WorkspaceError("path escapes the workspace")
-        return path.read_text(errors="replace")
+        return path
+
+    def read(self, rel: str) -> str:
+        """The file's text with \\n line endings, which is what the agents match against."""
+        return self._path(rel).read_text(encoding="utf-8", errors="replace")
+
+    def native(self, rel: str, text: str) -> str:
+        """`text` with the line endings the file has in the repository, for patches and commits."""
+        return text.replace("\n", "\r\n") if b"\r\n" in self._path(rel).read_bytes() else text
 
 
 def prepare(run_id: str, repo_url: str | None) -> Workspace:
@@ -144,12 +193,18 @@ def prepare(run_id: str, repo_url: str | None) -> Workspace:
         cmd = ["git", "clone", "--depth", "1"]
         if parts.get("branch"):
             cmd += ["--branch", parts["branch"]]
-        _run(cmd + [clone_url, str(checkout)], cwd=root, timeout=300)
+        try:
+            _run(cmd + [clone_url, str(checkout)], cwd=root, timeout=300)
+        except WorkspaceError as exc:
+            if re.search(r"could not read Username|Authentication failed|not found", exc.output):
+                branch = f" (or it has no branch {parts['branch']!r})" if parts.get("branch") else ""
+                raise WorkspaceError(f"could not clone {url}: the repository does not exist or is private{branch}") from exc
+            raise
         sha = _run(["git", "rev-parse", "HEAD"], cwd=checkout).strip()
         branch = parts.get("branch") or _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=checkout).strip()
         shutil.rmtree(checkout / ".git", ignore_errors=True)
         pristine = (checkout / parts["subdir"]) if parts["subdir"] else checkout
-        if not pristine.is_dir():
+        if not pristine.is_dir() or not pristine.resolve().is_relative_to(checkout.resolve()):
             raise WorkspaceError(f"folder {parts['subdir']!r} not found in the repository")
         label = repo_url.strip()
         source = {**parts, "branch": branch, "sha": sha}
@@ -179,8 +234,30 @@ def materialise(ws: Workspace, name: str, files: dict[str, str]) -> Path:
     for rel, content in files.items():
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
+        target.write_text(content, encoding="utf-8")
     return dest
+
+
+KEEP_DAYS = 14
+
+
+def trim(run_id: str) -> None:
+    """Delete a finished run's builds and dependencies (about 50 MB for the sample site) and keep
+    its source, which exports and pull requests need. Also drops workspaces nobody has used for
+    two weeks, so a long-lived demo cannot fill its disk."""
+    root = WORK_ROOT / run_id
+    if root.is_dir():
+        for child in root.iterdir():
+            if child.name not in ("src", "repo"):
+                shutil.rmtree(child, ignore_errors=True)
+        for modules in [p for top in ("src", "repo") for p in (root / top).rglob("node_modules")
+                        if "node_modules" not in p.relative_to(root).parts[:-1]]:
+            shutil.rmtree(modules, ignore_errors=True)
+    cutoff = time.time() - KEEP_DAYS * 86400
+    for other in WORK_ROOT.iterdir() if WORK_ROOT.is_dir() else ():
+        if other.is_dir() and not other.name.startswith("_") and re.fullmatch(r"[0-9a-f]{12}", other.name) \
+                and other.stat().st_mtime < cutoff:
+            shutil.rmtree(other, ignore_errors=True)
 
 
 def install(ws: Workspace) -> None:

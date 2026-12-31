@@ -11,12 +11,14 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import httpx
-from sqlalchemy import DateTime, String, Text
+from sqlalchemy import DateTime, String, Text, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, session_scope, utcnow
@@ -25,7 +27,15 @@ log = logging.getLogger(__name__)
 
 
 class LLMUnavailable(RuntimeError):
-    """No provider configured, or every provider failed."""
+    """No provider configured, or every provider failed.
+
+    reason: no_key | bad_key | quota | busy. With the first three, asking again within this run
+    cannot succeed.
+    """
+
+    def __init__(self, msg: str, reason: str = "busy"):
+        super().__init__(msg)
+        self.reason = reason
 
 
 class LLMCache(Base):
@@ -97,12 +107,27 @@ class Provider:
     vision: bool
     pacer: _Pacer = field(repr=False, default=None)
 
-    def call(self, system: str, prompt: str, images: list[str]) -> dict:
+    def call(self, system: str, prompt: str, images: list[str], check=None) -> dict:
+        """check(data) raises ValueError for an answer the caller cannot use."""
         raise NotImplementedError
 
 
 class RateLimited(RuntimeError):
-    pass
+    """Busy or over a per-minute limit: worth another try shortly."""
+
+
+class QuotaExhausted(RateLimited):
+    """No quota left today: another try within this run cannot succeed."""
+
+
+class KeyRejected(RuntimeError):
+    """The provider does not accept the API key."""
+
+
+def _check_key(name: str, r: httpx.Response) -> None:
+    """Gemini answers an invalid key with 400 and API_KEY_INVALID; the others use 401."""
+    if r.status_code == 401 or (r.status_code in (400, 403) and re.search(r"api[ _]key", r.text, re.I)):
+        raise KeyRejected(f"{name} rejected the API key ({r.status_code})")
 
 
 def _parse_json(text: str) -> dict:
@@ -111,9 +136,12 @@ def _parse_json(text: str) -> dict:
         text = text.strip("`")
         text = text[text.find("{"):]
     start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end < 0:
+    if start < 0 or end < start:
         raise ValueError("model did not return JSON")
-    return json.loads(text[start : end + 1])
+    data = json.loads(text[start : end + 1])
+    if not isinstance(data, dict):
+        raise ValueError("model did not return a JSON object")
+    return data
 
 
 class NotFound(RuntimeError):
@@ -144,31 +172,39 @@ class Gemini(Provider):
         usable = [m for m in models if self.skip_until.get(m, 0) <= now]
         return sorted(usable, key=lambda m: self.demoted_until.get(m, 0) > now)  # stable: keeps preference order
 
-    def call(self, system, prompt, images):
+    def call(self, system, prompt, images, check=None):
         errors = []
+        retry_later = False
         for model in self.order():
             try:
                 data = self._call_model(model, system, prompt, images)
+                if check:
+                    check(data)
             except NotFound as exc:
                 errors.append(str(exc))
                 self.skip_until[model] = time.time() + 3600
             except RateLimited as exc:
                 errors.append(str(exc)[:200])
-                text = str(exc).lower()
-                if "limit: 0" in text or "perday" in text:
+                if isinstance(exc, QuotaExhausted):
                     self.skip_until[model] = time.time() + 3600
                 else:
+                    retry_later = True
                     self.demoted_until[model] = time.time() + OVERLOAD_COOLDOWN_S
             except httpx.TransportError as exc:  # timeouts and dropped connections
+                retry_later = True
                 errors.append(f"{model}: {type(exc).__name__}")
                 self.demoted_until[model] = time.time() + OVERLOAD_COOLDOWN_S
-            except (ValueError, KeyError, IndexError) as exc:  # unusable answer: try the next model
+            except httpx.HTTPStatusError as exc:  # a request this model does not accept
+                errors.append(f"{model}: HTTP {exc.response.status_code}")
+            except (ValueError, KeyError, IndexError, TypeError) as exc:  # unusable answer: try the next model
+                retry_later = True
                 errors.append(f"{model}: {exc}"[:200])
             else:
                 self.last_model = model
                 self.demoted_until.pop(model, None)
                 return data
-        raise RateLimited("; ".join(errors) or "every Gemini model is unavailable for the next hour")
+        text = "; ".join(errors) or "no free quota left today on any configured Gemini model"
+        raise RateLimited(text) if retry_later else QuotaExhausted(text)
 
     def _call_model(self, model, system, prompt, images):
         parts = [{"text": prompt}] + [
@@ -181,7 +217,11 @@ class Gemini(Provider):
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         r = httpx.post(url, json=body, headers={"x-goog-api-key": self.key}, timeout=TIMEOUT)
-        if r.status_code in (429, 500, 503):
+        _check_key("Gemini", r)
+        # The quota's name is far into a long message, so look at all of it, not the logged excerpt.
+        if r.status_code == 429 and re.search(r"per_?day|limit: 0\b", r.text, re.I):
+            raise QuotaExhausted(f"{model}: no free quota left today")
+        if r.status_code == 429 or r.status_code >= 500:
             raise RateLimited(f"{model} {r.status_code}: {r.text[:300]}")
         if r.status_code in (403, 404):
             raise NotFound(f"{model} not available ({r.status_code})")
@@ -194,7 +234,7 @@ class Gemini(Provider):
 class OpenAICompatible(Provider):
     base_url: str = ""
 
-    def call(self, system, prompt, images):
+    def call(self, system, prompt, images, check=None):
         body = {
             "model": self.model,
             "temperature": 0.2,
@@ -210,10 +250,16 @@ class OpenAICompatible(Provider):
             headers={"Authorization": f"Bearer {self.key}"},
             timeout=TIMEOUT,
         )
-        if r.status_code in (429, 500, 503):
+        _check_key(self.name, r)
+        if r.status_code == 429 and re.search(r"per day|\(RPD\)|\(TPD\)|free-models-per-day", r.text, re.I):
+            raise QuotaExhausted(f"{self.name}: no free quota left today")
+        if r.status_code == 429 or r.status_code >= 500:
             raise RateLimited(f"{self.name} {r.status_code}")
         r.raise_for_status()
-        return _parse_json(r.json()["choices"][0]["message"]["content"])
+        data = _parse_json(r.json()["choices"][0]["message"]["content"])
+        if check:
+            check(data)
+        return data
 
 
 class Groq(OpenAICompatible):
@@ -265,7 +311,10 @@ def _cache_key(system: str, prompt: str, images: list[str]) -> str:
     return h.hexdigest()
 
 
-def complete_json(system: str, prompt: str, images: list[str] | None = None, purpose: str = "") -> LLMResult:
+def complete_json(system: str, prompt: str, images: list[str] | None = None, purpose: str = "",
+                  check=None) -> LLMResult:
+    """Ask the first provider that answers. check(data) raises ValueError when the answer is JSON
+    but not usable; the next model is asked then, and the bad answer is not cached."""
     images = images or []
     key = _cache_key(system, prompt, images)
     with session_scope() as s:
@@ -273,31 +322,69 @@ def complete_json(system: str, prompt: str, images: list[str] | None = None, pur
         if hit:
             result = LLMResult(json.loads(hit.response), hit.provider, hit.model, True, 0)
     if hit:
-        _log_call(purpose, result.provider, result.model, True, cached=True)
-        return result
+        try:
+            if check:
+                check(result.data)
+        except ValueError:
+            log.info("ignoring an unusable cached answer")
+        else:
+            _log_call(purpose, result.provider, result.model, True, cached=True)
+            return result
 
     chain = providers()
     if not chain:
-        raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)")
-    errors = []
+        raise LLMUnavailable("no model API key configured (set GEMINI_API_KEY or GROQ_API_KEY)", "no_key")
+    errors: list[str] = []
+    gone: dict[str, str] = {}  # providers another try cannot help, and why
     for attempt in range(ATTEMPTS):
         for p in chain:
+            if p.name in gone:
+                continue
             try:
                 p.pacer.wait()
                 t0 = time.monotonic()
                 # Text-only fallbacks still get the full code context; only the image is dropped.
-                data = p.call(system, prompt, images if p.vision else [])
+                data = p.call(system, prompt, images if p.vision else [], check)
                 ms = int((time.monotonic() - t0) * 1000)
-            except (RateLimited, httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-                log.warning("provider %s failed: %s", p.name, exc)
-                errors.append(f"{p.name}: {exc}")
-                _log_call(purpose, p.name, p.model, False, error=str(exc))
+            except (RateLimited, KeyRejected, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+                if isinstance(exc, KeyRejected):
+                    gone[p.name] = "bad_key"
+                elif isinstance(exc, (QuotaExhausted, httpx.HTTPStatusError)):
+                    gone[p.name] = "quota"
+                text = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else str(exc)
+                log.warning("provider %s failed: %s", p.name, text)
+                errors.append(f"{p.name}: {text}")
+                _log_call(purpose, p.name, p.model, False, error=text)
                 continue
             model = getattr(p, "last_model", None) or p.model
             with session_scope() as s:
                 s.merge(LLMCache(key=key, provider=p.name, model=model, response=json.dumps(data)))
             _log_call(purpose, p.name, model, True, latency_ms=ms)
             return LLMResult(data, p.name, model, False, ms)
+        if len(gone) == len(chain):
+            reason = "bad_key" if all(r == "bad_key" for r in gone.values()) else "quota"
+            raise LLMUnavailable("; ".join(errors[-3:]), reason)
         if attempt < ATTEMPTS - 1:
             time.sleep(20 * (attempt + 1))  # every provider failed: back off, then try the chain again
-    raise LLMUnavailable("; ".join(errors[-3:]))
+    raise LLMUnavailable("; ".join(errors[-3:]), "busy")
+
+
+def status() -> dict:
+    """What the dashboard says about AI fixes, from the configured keys and the last real answers.
+
+    state: ready (a key is set) | no_key | bad_key | quota | busy. The last three come from the
+    most recent call in the last hour, so the dashboard recovers by itself when calls do.
+    """
+    names = [p.name for p in providers()]
+    if not names:
+        return {"state": "no_key", "providers": []}
+    since = utcnow() - timedelta(hours=1)
+    with session_scope() as s:
+        last = s.scalars(select(LLMCall).where(LLMCall.cached.is_(False), LLMCall.created_at > since)
+                         .order_by(LLMCall.id.desc()).limit(1)).first()
+        state = "ready"
+        if last and not last.ok:
+            error = last.error or ""
+            state = "bad_key" if "rejected the API key" in error else \
+                "quota" if error.endswith("no free quota left today") or "quota left today on any" in error else "busy"
+    return {"state": state, "providers": names}

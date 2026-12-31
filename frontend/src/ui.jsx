@@ -30,6 +30,19 @@ export function Badge({ children, className = '' }) {
   )
 }
 
+const NOTICE = {
+  error: 'border-red-200 bg-red-50 text-red-900',
+  warn: 'border-amber-200 bg-amber-50 text-amber-900',
+}
+
+export function Notice({ tone = 'warn', className = '', children }) {
+  return (
+    <div role={tone === 'error' ? 'alert' : 'note'} className={`rounded-lg border px-4 py-3 text-sm leading-6 ${NOTICE[tone]} ${className}`}>
+      {children}
+    </div>
+  )
+}
+
 export function StatusBadge({ status }) {
   const s = STATUS[status] || STATUS.queued
   return (
@@ -123,7 +136,7 @@ export function usePoll(fn, deps, intervalMs, active = true) {
       setData(await fn())
       setError(null)
     } catch (e) {
-      setError(e.message)
+      setError(e)
     }
   }, deps) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

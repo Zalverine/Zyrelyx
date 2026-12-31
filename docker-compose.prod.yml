@@ -37,12 +37,17 @@ services:
       DEMO_REPOS: ${DEMO_REPOS:-}
       MAX_PAGES_LIMIT: ${MAX_PAGES_LIMIT:-100}
       MAX_ACTIVE_SCANS: ${MAX_ACTIVE_SCANS:-4}
+      MAX_ACTIVE_RUNS: ${MAX_ACTIVE_RUNS:-3}
 
   worker:
     <<: *restart
 
   remediator:
     <<: *restart
+    # The fix worker checks the demo rule itself too, not only the API in front of it.
+    environment:
+      PUBLIC_DEMO: "1"
+      DEMO_REPOS: ${DEMO_REPOS:-}
 
   frontend:
     <<: *restart

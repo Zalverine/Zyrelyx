@@ -1,23 +1,47 @@
 const BASE = import.meta.env.VITE_API_URL || ''
 
+const FIELDS = { url: 'Website URL', repo_url: 'Source repository', max_pages: 'Max pages', label: 'Label' }
+
+// An error in words a visitor can act on. The API's own messages are written for people already.
+function explain(status, detail) {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail.map((d) => `${FIELDS[d.loc?.at(-1)] || d.loc?.at(-1) || 'Input'}: ${d.msg}`).join('. ')
+  }
+  if ([502, 503, 504].includes(status)) return 'The server is restarting or busy. Try again in a minute.'
+  return `The server answered with an error (${status}).`
+}
+
+// A random id for this browser. The public demo lets only the visitor who started a scan or fix
+// run change it; without storage (some private modes) the id lasts until the page is closed.
+const visitor = (() => {
+  const fresh = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  try {
+    const known = localStorage.getItem('a11ypilot-visitor')
+    if (!known) localStorage.setItem('a11ypilot-visitor', fresh)
+    return known || fresh
+  } catch {
+    return fresh
+  }
+})()
+
 async function request(path, options = {}) {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'content-type': 'application/json' },
-    ...options,
-  })
+  let res
+  try {
+    res = await fetch(`${BASE}${path}`, { headers: { 'content-type': 'application/json', 'x-visitor': visitor }, ...options })
+  } catch {
+    throw new Error('The server cannot be reached. Check your connection and try again.')
+  }
   if (!res.ok) {
-    let detail = res.statusText
-    try { detail = (await res.json()).detail || detail } catch { /* not JSON */ }
-    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+    let detail = null
+    try { detail = (await res.json()).detail } catch { /* not JSON */ }
+    throw Object.assign(new Error(explain(res.status, detail)), { status: res.status })
   }
   return res.json()
 }
 
-let healthOnce = null
-
 export const api = {
-  // Read once: whether this is the public demo (fixes limited to the sample site).
-  health: () => (healthOnce ||= request('/api/health').catch(() => ({ ok: false }))),
+  health: () => request('/api/health'),
   listScans: () => request('/api/scans'),
   getScan: (id) => request(`/api/scans/${id}`),
   getFindings: (id) => request(`/api/scans/${id}/findings`),

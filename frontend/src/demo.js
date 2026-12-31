@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
-import { api } from './api.js'
+import { createContext, useContext } from 'react'
 
-// True on the public demo, where fixes run on the bundled sample site only.
-export function useDemo() {
-  const [demo, setDemo] = useState(false)
-  useEffect(() => { api.health().then((h) => setDemo(!!h.public_demo)) }, [])
-  return demo
-}
+// Server facts from /api/health, read in App: whether this is the public demo (fixes run on the
+// bundled sample site only), the page limit, and whether the AI model can be used.
+export const HealthContext = createContext(null)
+
+export const useHealth = () => useContext(HealthContext)
+export const useDemo = () => !!useHealth()?.public_demo

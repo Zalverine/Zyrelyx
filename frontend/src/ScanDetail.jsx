@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { RemediationPanel } from './Remediation.jsx'
 import {
-  Badge, Card, IMPACT, IMPACT_KEYS, Icon, STATUS, Stat, StatusBadge, pathOf, seconds, usePoll, wcagLabel,
+  Badge, Card, IMPACT, IMPACT_KEYS, Icon, Notice, STATUS, Stat, StatusBadge, pathOf, seconds, usePoll, wcagLabel,
 } from './ui.jsx'
 
 export function ScanDetail({ id }) {
@@ -17,16 +17,33 @@ export function ScanDetail({ id }) {
     if (scan) document.title = `A11yPilot · ${scan.label || scan.target_url}`
   }, [scan?.label, scan?.target_url])
 
-  if (error) return <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">{error}</p>
+  if (error && !scan) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold tracking-tight">Scan not available</h1>
+        <Notice tone="error">{error.status === 404 ? 'This scan does not exist. It may have been removed.' : error.message}</Notice>
+        <a href="#/" className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-indigo-700 hover:underline"><Icon name="arrowLeft" /> All scans</a>
+      </div>
+    )
+  }
   if (!scan) return <p className="text-slate-600">Loading scan…</p>
 
   return (
     <div className="space-y-6">
-      <ScanHeader scan={scan} onCancel={() => api.cancelScan(id)} />
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <FindingsSummary findings={scan.findings} groups={groups} />
-        <CrawlPerformance m={scan.metrics} />
-      </div>
+      <ScanHeader scan={scan} onCancel={() => api.cancelScan(id).catch(() => {})} />
+      {error && <Notice>Updates have paused: {error.message} Showing the last known state.</Notice>}
+      {scan.status === 'failed' && (
+        <Notice tone="error">
+          <b className="font-semibold">No page could be scanned, so there is no result.</b> {scan.error && `Reason: ${scan.error}.`}
+        </Notice>
+      )}
+      {/* A failed scan read nothing: a big "0 violations" would look like a clean result. */}
+      {scan.status !== 'failed' && (
+        <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+          <FindingsSummary findings={scan.findings} groups={groups} />
+          <CrawlPerformance m={scan.metrics} />
+        </div>
+      )}
       {scan.status === 'done' && <RemediationPanel scan={scan} />}
       <Results scan={scan} groups={groups} />
     </div>
@@ -55,7 +72,7 @@ function ScanHeader({ scan, onCancel }) {
             {scan.created_at && <span>Started {new Date(scan.created_at).toLocaleString()}</span>}
           </p>
         </div>
-        {active && (
+        {active && scan.can_change && (
           <button onClick={onCancel}
             className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
             Cancel scan
@@ -212,13 +229,13 @@ function Results({ scan, groups }) {
         ))}
       </div>
       <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`} className="p-4 sm:p-5">
-        {tab === 'findings' ? <Findings groups={groups || []} /> : <Pages pages={scan.pages} />}
+        {tab === 'findings' ? <Findings groups={groups || []} status={scan.status} /> : <Pages pages={scan.pages} />}
       </div>
     </Card>
   )
 }
 
-function Findings({ groups }) {
+function Findings({ groups, status }) {
   const [open, setOpen] = useState(null)
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -228,7 +245,11 @@ function Findings({ groups }) {
     groups.forEach((g) => { c[keyOf(g)] = (c[keyOf(g)] || 0) + g.count })
     return c
   }, [groups])
-  if (!groups.length) return <p className="py-6 text-center text-sm text-slate-600">No findings yet.</p>
+  if (!groups.length) return <p className="py-6 text-center text-sm text-slate-600">{{
+    done: 'The automated checks found no failures on the scanned pages.',
+    failed: 'No page could be read. The Pages tab shows the error for each one.',
+    cancelled: 'The scan was cancelled before it found anything.',
+  }[status] || 'No findings yet.'}</p>
 
   const q = query.trim().toLowerCase()
   const shown = groups.filter((g) => (filter === 'all' || keyOf(g) === filter)
@@ -347,7 +368,7 @@ function Pages({ pages }) {
               <td className="max-w-xs px-4 py-2.5 sm:px-5">
                 <span className="block truncate font-medium" title={p.url}>{pathOf(p.url)}</span>
                 {p.title && <span className="block truncate text-xs text-slate-600">{p.title}</span>}
-                {p.error && <span className="block truncate text-xs text-red-700">{p.error}</span>}
+                {p.error && <span className={`block text-xs ${p.status === 'done' ? 'text-slate-600' : 'text-red-700'}`}>{p.error}</span>}
               </td>
               <td className="px-3 py-2.5"><StatusBadge status={p.status} /></td>
               <td className="px-3 py-2.5 font-mono text-xs text-slate-600">{p.worker?.replace(/^worker@/, '') || '–'}</td>

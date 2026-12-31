@@ -40,7 +40,7 @@ GOOD = {
 }
 
 
-def scripted_model(system, prompt, images=None, purpose=""):
+def scripted_model(system, prompt, images=None, purpose="", check=None):
     from app.llm import LLMResult
 
     file = re.search(r"^File: (.+)$", prompt, re.M).group(1)
@@ -70,15 +70,14 @@ def db():
         pytest.skip("node not installed")
 
 
-def test_loop_verifies_good_patches_and_rejects_harmful_one(db, monkeypatch, tmp_path):
+def _run_loop(monkeypatch, tmp_path, paths):
     from app import agents, llm, workspace
-    from app.db import Page, RemediationRun, RootCause, Scan, session_scope
+    from app.db import Page, RemediationRun, Scan, session_scope
 
     monkeypatch.setattr(workspace, "WORK_ROOT", tmp_path)
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "complete_json", scripted_model)
 
-    paths = ["/", "/products", "/about", "/contact"]
     with session_scope() as s:
         scan = Scan(target_url="http://sample-site:4173/", origin="http://sample-site:4173", status="done")
         s.add(scan)
@@ -91,6 +90,36 @@ def test_loop_verifies_good_patches_and_rejects_harmful_one(db, monkeypatch, tmp
         run_id = run.id
 
     agents.run_remediation(run_id)
+    return run_id
+
+
+def test_patches_that_empty_the_page_are_not_fixes(db, monkeypatch, tmp_path):
+    """Crashing the app or deleting an image also makes its failures go away."""
+    from app.db import RemediationRun, RootCause, session_scope
+
+    monkeypatch.setitem(GOOD, "src/App.jsx", [
+        ("landmarks", '<div className="container">\n        <Routes>',
+         '<main className="container">{notDefined.x}\n        <Routes>'),
+        ("landmarks", "</Routes>\n      </div>", "</Routes>\n      </main>")])
+    monkeypatch.setitem(GOOD, "src/components/ProductCard.jsx", [("image-alt", "<img src={product.image} />", "")])
+    run_id = _run_loop(monkeypatch, tmp_path, ["/", "/products"])
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id)
+        assert run.stage == "done", run.error
+        causes = {(rc.family, rc.file): rc for rc in s.query(RootCause).filter_by(run_id=run_id)}
+        crash = causes["landmarks", "src/App.jsx"]
+        assert crash.status == "rejected" and "script error" in crash.verification["reason"]
+        deleted = causes["image-alt", "src/components/ProductCard.jsx"]
+        assert deleted.status == "rejected" and "images are gone" in deleted.verification["reason"]
+        # The honest patches of the same run survive.
+        assert causes["page-lang", "index.html"].status == "verified"
+        assert run.stats["verification"]["violations_after"] < run.stats["verification"]["violations_before"]
+
+
+def test_loop_verifies_good_patches_and_rejects_harmful_one(db, monkeypatch, tmp_path):
+    from app.db import RemediationRun, RootCause, session_scope
+
+    run_id = _run_loop(monkeypatch, tmp_path, ["/", "/products", "/about", "/contact"])
 
     with session_scope() as s:
         run = s.get(RemediationRun, run_id)
