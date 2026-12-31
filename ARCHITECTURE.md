@@ -1,610 +1,451 @@
 # A11yPilot architecture
 
-A11yPilot takes a running website and its source repository. It finds accessibility
-failures in a real browser, traces them back to the code that causes them, writes fixes,
-proves the fixes with a second scan, and hands back a patch or a pull request.
+A11yPilot takes a running website and its source code. It finds accessibility failures in a
+real browser, traces each one to the line of code that causes it, writes fixes, rebuilds the
+site, scans it again, and keeps only the patches that removed failures without adding new ones.
 
-This document describes the system as built and as planned. Each section marks what
-exists in the repository today (**built**) and what is designed but not yet written
-(**planned**). Performance numbers appear only in the results table of
-[section 9](#9-scalability-plan). That table is filled in only from recorded runs. This
-document does not estimate any numbers.
+This document describes the code in this repository as it is. Ideas that are not built are
+listed only in [section 11](#11-not-built-yet). Every number comes from a recorded run, and the
+raw results are in [`bench/`](bench).
 
----
-
-## 1. Goals and non-goals
-
-**Goals**
-
-1. **Find** WCAG 2.x A/AA failures across a whole site, including failures that only
-   appear after a menu, dialog or disclosure is opened.
-2. **Understand** the failures by grouping thousands of element-level findings into a
-   small number of root causes in the source code. For example, one design token causes
-   140 contrast failures on 18 pages.
-3. **Fix** each root cause with a small, reviewable code edit.
-4. **Verify** every fix by building the patched site and scanning it again. A fix is
-   reported only if its findings are gone and no new findings appeared.
-5. **Scale** horizontally. Adding browser workers must make crawls faster. Losing a
-   worker must not lose or double-count work.
-6. Run entirely on **free model tiers**.
-
-**Non-goals**
-
-- Claiming WCAG conformance. Automated checks cover only part of WCAG. Items that axe
-  cannot decide are reported as *needs human review* and are never auto-fixed.
-- Rewriting application logic. Edits are limited to markup, attributes, styles and copy.
-- Merging anything. A11yPilot proposes a PR, and a human merges it.
+**Contents:** [1 Design in brief](#1-design-in-brief) ·
+[2 System overview](#2-system-overview) · [3 Crawl and scan](#3-crawl-and-scan) ·
+[4 The four agents](#4-the-four-agents) · [5 Model gateway](#5-model-gateway) ·
+[6 State](#6-state) · [7 Failure handling](#7-failure-handling) ·
+[8 Security and guardrails](#8-security-and-guardrails) ·
+[9 Scaling, measured](#9-scaling-measured) · [10 Deployment](#10-deployment) ·
+[11 Not built yet](#11-not-built-yet)
 
 ---
 
-## 2. Tech stack
+## 1. Design in brief
+
+Four decisions shape the system.
+
+1. **The verifier decides, not the model.** A patch counts only after the patched project has
+   been rebuilt and re-scanned. The model's own confidence never marks a patch as working.
+2. **The build says where a bug lives.** A build plugin tags every DOM element written in JSX
+   with its file, line and column, so a failing element on a page points at its source. Nothing
+   is found by text search or guessed by a model.
+3. **Code does what code can do.** Clustering, contrast maths, page language, source mapping and
+   verification make no model calls. The model gets one call per source file, for the fixes that
+   need language or judgement.
+4. **A person approves words and structure.** Computed fixes apply automatically once verified.
+   Labels, alt text and landmark changes wait for a click, because a scanner can tell that a
+   label exists but not that it is right.
+
+There is no agent framework. The agents are stages of one state machine, with typed inputs and
+outputs, and the model has no tools: it returns JSON, and code decides what happens next.
+
+### Stack
 
 | Layer | Choice | Why |
 |---|---|---|
-| API | FastAPI (Python 3.12) | Typed request models, OpenAPI docs for free, same language as the workers |
-| Job queue | Celery 5 on Redis 7 | Late acknowledgement and a visibility timeout make worker crash recovery a broker feature, not custom code |
-| State | PostgreSQL 16 (SQLAlchemy 2) | Source of truth for scans, pages, findings, fix runs and metrics. Row locks and unique constraints make concurrent workers safe |
-| Browser scanning | Playwright (Chromium) + axe-core 4.11 (vendored) | Real rendering, so client-side React pages are scanned as users see them |
-| LLM | `gemini-3.5-flash` → `gemini-3.1-flash-lite` → `gemini-2.5-flash` → Groq → OpenRouter free models | All free tiers. One thin adapter, JSON output validated against Pydantic schemas |
-| Agents | One staged Celery task per fix run (`remediate` queue), with stage state in Postgres | No agent framework. Each stage is inspectable, resumable and testable on its own |
-| Source mapping | Vite plugin that tags JSX elements with `data-a11y-src="file:line:col"` | Every finding points at its exact source line, so nothing is guessed from text search |
-| Source edits | git + validated search-and-replace edits | Every change is a reviewable diff. Nothing is regenerated wholesale |
-| Verification build | Node 22 inside the remediate worker image | Builds the patched site exactly as the project's own build does |
-| PR delivery | GitHub REST API with a fine-grained token | Scoped to one repository, with contents and pull-request write access only |
-| Dashboard | React 18, Vite, Tailwind | Live scan progress, findings, root causes, diffs and metrics |
-| Packaging | Docker Compose (one image for API and browser workers) | `--scale worker=N` is the whole scaling interface on one host |
-
-Not used, on purpose: LangChain, LangGraph and similar frameworks. They add dependencies
-and hide control flow, and this pipeline needs neither dynamic tool choice nor long
-conversations. Each agent is a single structured call with deterministic code around it.
+| API | FastAPI, Python | Typed request models and generated OpenAPI docs |
+| Queue | Celery on Redis 7 (append-only file on) | Late acknowledgement and a visibility timeout make crash recovery a broker feature |
+| State | PostgreSQL 16, SQLAlchemy 2 | Row locks and unique constraints keep concurrent workers correct |
+| Scanning | Playwright (Chromium), axe-core 4.11 | Pages are scanned as rendered, after JavaScript has run |
+| Source mapping | A Vite plugin using the project's own Babel | Exact file, line and column for each JSX element |
+| Models | Gemini Flash models, then Groq, then OpenRouter | Free tiers only, behind one interface |
+| Dashboard | React 18, Vite, Tailwind | Live crawl, agent stages, diffs, approvals |
+| Packaging | Docker Compose, Caddy | One command; `--scale worker=N` adds browser workers |
 
 ---
 
-## 3. System overview
+## 2. System overview
 
 ```mermaid
 flowchart LR
-    U[User / dashboard] -->|REST /api| API[FastAPI]
-    API --> PG[(Postgres<br/>scans, pages, findings,<br/>root causes, fix runs)]
-    API -->|enqueue| R[(Redis broker)]
+    U[Dashboard] -->|REST /api| API[FastAPI]
+    API --> PG[(Postgres)]
+    API -->|enqueue| R[(Redis)]
 
-    subgraph BP["queue: pages · N browser workers"]
+    subgraph BP["queue: pages, N browser workers"]
         W1[Worker 1<br/>Playwright + axe]
-        W2[Worker 2]
         WN[Worker N]
     end
-    R --> W1 & W2 & WN
-    W1 & W2 & WN -->|findings, new links| PG
-    W1 & W2 & WN -->|new page jobs| R
+    R --> W1 & WN
+    W1 & WN -->|findings| PG
+    W1 & WN -->|new links become new jobs| R
 
-    subgraph RQ["queue: remediate · one fix-run task, staged"]
-        S[Source-map build<br/>Vite plugin tags JSX<br/>+ re-scan]
-        G[Grouper]
-        D[Deterministic fixers<br/>contrast, lang]
-        M[File remediator<br/>1 LLM call per file]
-        V[Verifier<br/>build + serve + re-scan]
+    subgraph RQ["queue: remediate, one fix worker"]
+        A[Analysis<br/>tagged build + re-scan]
+        C[Root cause<br/>cluster by what must change]
+        F[Remediation<br/>computed fixes, then model]
+        V[Verification<br/>rebuild + re-scan + compare]
+        A --> C --> F --> V
+        V -->|reject the patch at fault,<br/>until a round is clean| V
     end
-    R --> S --> G
-    G --> D --> V
-    G --> M --> V
-    M <-->|JSON, cached| LLM[LLM gateway<br/>Gemini → Groq → OpenRouter]
-    V -->|before/after diff| PG
-    V -->|patch / PR| GH[GitHub]
-
-    T[Target site] -.->|HTTP, SSRF-guarded| W1
-    REPO[Source repo] -.->|git clone| S
+    RQ <-->|source in,<br/>built site out| B[Builder<br/>no network, no keys]
+    R --> A
+    F <-->|JSON, cached| LLM[Model gateway<br/>Gemini → Groq → OpenRouter]
+    V -->|verified patches| PG
+    API -->|patch file or pull request| OUT[git apply / GitHub]
 ```
 
-Every worker is stateless. All state lives in Postgres, and all pending work lives in
-Redis. A worker can be killed at any moment, and the work it held is redelivered to
-another worker.
+| Process | Code | Role |
+|---|---|---|
+| `api` | `backend/app/main.py` | Validates input, enqueues work, serves results, exports patches, opens pull requests |
+| `worker` × N | `tasks.py`, `scanner.py` | Scans one page per job; holds one Chromium |
+| `remediator` | `agents.py`, `workspace.py`, `llm.py` | Runs fix runs, one at a time; also runs the scheduler for the stale-page reaper |
+| `builder` | `builder.py` | Installs and builds the project under repair, with no network and no keys |
+| `frontend` | `frontend/src` | Dashboard, served by nginx |
+| `sample-site` | `sample-site/` | BrightCart, a shop with deliberate accessibility defects |
 
 ---
 
-## 4. Components
+## 3. Crawl and scan
 
-### 4.1 API (built)
-`backend/app/main.py`. It validates scan requests with the SSRF guard in
-`backend/app/safety.py`, creates the `Scan` and root `Page` rows, and enqueues the first
-job. It serves scan state, findings grouped by rule, worker liveness (a Celery broadcast
-ping) and metrics. Every metric is computed from timestamps recorded in Postgres.
+One Celery job scans one page.
 
-**Planned endpoints**
+1. Mark the page `running`, count the attempt, and delete findings from any earlier attempt, so
+   a retry never counts twice.
+2. Open the page in a fresh browser context and wait for it to load.
+3. Run axe-core with the WCAG 2.0, 2.1 and 2.2 A and AA rules plus best practices. Keep
+   violations, and keep "incomplete" results separately as *needs human review*.
+4. Open up to 4 menus, dialogs and disclosures, and run axe again after each one. Failing
+   elements are marked in the live DOM, so a known failure whose CSS selector shifted is not
+   reported as new.
+5. Lock the scan row, save the findings, and insert new same-origin links up to `max_pages`. A
+   unique constraint on (scan, URL) removes duplicates.
+6. Enqueue the new pages. When no page is queued or running, the scan is done.
 
-- `POST /api/scans/{id}/fix`: start a fix run (needs `repo_url`)
-- `GET /api/fix-runs/{id}`: state, root causes, edits, verification
-- `GET /api/fix-runs/{id}/patch`: unified diff download
-- `POST /api/fix-runs/{id}/pr`: open the PR
-- `GET /api/scans/{id}/metrics.json`: raw per-page timings for the benchmark script
+**Sharing the workers.** Each page job has a queue priority set by its place in its own scan. The
+first page of every scan goes first, then every scan's next few pages, and so on, so a new small scan
+is not stuck behind a large one. Once two pages of a scan have each taken over 10 s, its other pages
+wait until no other scan needs a worker, and they get one try instead of three.
 
-### 4.2 Browser workers (built)
-`backend/app/tasks.py` and `backend/app/scanner.py`. One Celery task scans one page:
-
-1. Mark the page `running` and increment `attempts`. Delete findings from any earlier
-   attempt, so a retry never double-counts.
-2. Open a fresh, isolated browser context. Every request goes through the SSRF guard.
-3. Load the page, wait for `load` and then up to 5 s for `networkidle`.
-4. Run axe-core with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and
-   `best-practice`. Keep both violations and `incomplete` results (shown as *needs review*).
-5. Open up to `MAX_INTERACTIONS` menus, dialogs and disclosures, and re-run axe after each
-   one. DOM marking tells genuinely new failures apart from known failures whose
-   selectors merely shifted. New failures are stored with `state = interaction`.
-6. Store the findings. Lock the scan row, insert new same-origin links up to `max_pages`
-   (the unique constraint deduplicates them), and enqueue them.
-7. If no pages are queued or running, mark the scan `done`.
-
-Each worker process keeps one Chromium instance and reconnects if it crashes.
-
-### 4.3 Remediate worker (in progress)
-This worker runs on the `remediate` queue. Its image is the backend image with Node 22
-added. One task carries a whole fix run through its stages: source-mapping build,
-grouping, deterministic fixers, file remediator, then verifier. See
-[section 6](#6-agent-design). Concurrency is 1 per container, because builds are
-CPU-heavy. More containers run more fix runs in parallel.
-
-### 4.4 Reaper (in progress)
-Celery beat runs this task every 30 s. It requeues pages stuck in `running` or `queued`
-(see [section 7](#7-failure-handling)). Redis runs with AOF persistence, so queued jobs
-survive a restart.
-
-### 4.5 LLM gateway (planned)
-`backend/app/llm.py` is the only module that talks to a model.
-
-- **Provider chain:** `gemini-3.5-flash` → `gemini-3.1-flash-lite` → `gemini-2.5-flash`
-  → Groq → OpenRouter free models. A provider is skipped while its circuit breaker is open: after 3
-  consecutive failures, it is skipped for 60 s.
-- **Structured output:** every call names a Pydantic schema. The response is parsed and
-  validated. If it is invalid, there is one repair retry that includes the validation
-  error. If that also fails, the step fails cleanly.
-- **Rate limiting:** a Redis token bucket for each provider, set below the free-tier
-  limits shown in each provider's console. Workers wait for a token instead of getting
-  HTTP 429 responses.
-- **Cache:** `llm_calls` stores `sha256(provider-independent prompt + schema)` → response.
-  Re-running a fix on the same scan costs no model calls.
-- **Accounting:** every call records the provider, model, latency, input and output
-  tokens, whether it was a cache hit, and the outcome. These rows feed the agent metrics.
-
-Data note: Google's pricing page states that free-tier prompts may be used to improve its
-products. The demo sends only the public sample site's code. The README tells users not to
-send private code on the free tier.
-
-### 4.6 Dashboard (built, extended later)
-`frontend/`. It already shows scans, live page progress, per-worker counts, findings by
-rule, and the measured metrics. Planned views: root-cause cards (instances, pages, file,
-WCAG criterion), side-by-side diffs, the verification table (before, after, fixed,
-regressed), and LLM usage.
-
-### 4.7 Sample site (built)
-`sample-site/` is BrightCart, a React shop with deliberate, labelled accessibility
-defects. It is the demo target and the fixture for end-to-end tests.
+Every worker takes the scan-row lock first and in the same mode (`FOR NO KEY UPDATE`). An
+earlier version took it after inserting findings, and workers saving at the same moment could
+deadlock on the foreign key.
 
 ---
 
-## 5. Data model
+## 4. The four agents
 
-Built tables are `scans`, `pages` and `findings`. Planned additions are marked with ➕.
+A fix run is one task that moves through persisted stages:
 
-```mermaid
-erDiagram
-    SCANS ||--o{ PAGES : has
-    SCANS ||--o{ FINDINGS : has
-    PAGES ||--o{ FINDINGS : has
-    SCANS ||--o{ FIX_RUNS : "fixed by"
-    FIX_RUNS ||--o{ ROOT_CAUSES : groups
-    ROOT_CAUSES ||--o{ FINDINGS : explains
-    ROOT_CAUSES ||--o{ EDITS : "fixed by"
-    FIX_RUNS ||--o{ VERIFICATIONS : "checked by"
-    FIX_RUNS ||--o{ LLM_CALLS : uses
-
-    FINDINGS {
-        int id
-        string rule_id
-        string kind "violation | review"
-        string state "initial | interaction"
-        string fingerprint "➕ stable identity"
-        string source_loc "➕ file:line:col from build tag"
-        json source_chain "➕ ancestor locations"
-        int root_cause_id "➕"
-    }
-    FIX_RUNS {
-        string id "➕"
-        string scan_id
-        string repo_url
-        string commit_sha
-        string status
-        string branch
-        string pr_url
-    }
-    ROOT_CAUSES {
-        int id "➕"
-        string rule_id
-        string group_key
-        int instances
-        int pages
-        string file
-        int line
-        string css_token "contrast groups"
-        string explanation
-        string status "pending|fixed|unfixable|needs_human|dropped"
-    }
-    EDITS {
-        int id "➕"
-        string file
-        string origin "computed | llm"
-        text find
-        text replace
-        bool valid
-        string reject_reason
-    }
-    VERIFICATIONS {
-        int id "➕"
-        int round
-        bool build_ok
-        int before_count
-        int after_count
-        int fixed
-        int regressed
-        json per_root_cause
-    }
-    LLM_CALLS {
-        string prompt_hash "➕"
-        string provider
-        string model
-        int latency_ms
-        int tokens_in
-        int tokens_out
-        bool cache_hit
-        string outcome
-    }
+```
+queued → preparing → baseline → analysing → clustering → remediating → verifying → done | failed
 ```
 
-**Finding fingerprint** (➕). Findings are matched by source location first (section 6.2). The fingerprint is the fallback for elements without a source tag:
-`sha1(rule_id | page path | normalised selector | element skeleton)`.
-
-- The normalised selector drops `:nth-child()` and `:nth-of-type()` indexes.
-- The element skeleton is the tag name, the sorted class list and the sorted attribute
-  names, with text and attribute values removed. Exceptions are `src`, `href` and
-  `type`, whose values are kept.
-
-This keeps the identity stable when a fix adds an attribute, such as `alt`, or when a
-sibling element appears.
-
----
-
-## 6. Agent design
-
-A fix run is one Celery task on the `remediate` queue. It moves through fixed stages and
-records the state of each stage in Postgres. Stages are deterministic wherever they can
-be. The model is called only where judgement or language is needed, and only once per
-source file. The model never runs shell commands and never writes files directly. It
-returns JSON, and code decides what happens next.
+Each stage appends to an event log on the run, which the dashboard shows live.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant D as Dashboard
-    participant API
-    participant S as Source-map stage
-    participant G as Grouper
-    participant F as Fixers (code)
-    participant M as File remediator (LLM)
-    participant V as Verifier
-    participant GH as GitHub
+    participant An as Analysis
+    participant Rc as Root cause
+    participant Re as Remediation
+    participant M as Model gateway
+    participant Ve as Verification
 
-    D->>API: POST /scans/{id}/fix
-    API->>S: fix run queued (remediate queue)
-    S->>S: clone repo @ commit, build with source-tag plugin,<br/>serve, re-scan the scan's pages
-    S->>G: findings with data-a11y-src = file:line:col
-    G->>G: group by source location / CSS custom property
-    G->>F: contrast tokens, page lang
-    F-->>V: computed edits (no model call)
-    loop each source file with remaining root causes (rate-limited)
-        G->>M: file + every root cause located in it
-        M-->>G: {edits:[{find, replace}], per-root-cause notes}
-        G->>G: validate (exact-once match, line cap)
+    D->>An: start fix run
+    An->>An: copy or clone source, npm ci, tagged build
+    An->>An: re-scan representative pages
+    An->>Rc: findings with file:line:col and ancestor chain
+    Rc->>Re: root causes
+    Re->>Re: compute contrast and language fixes
+    loop each source file with root causes left
+        Re->>M: numbered file, root causes, screenshots
+        M-->>Re: find/replace edits, or a question for a person
     end
-    G->>V: all valid edits
-    V->>V: apply all → build → serve → re-scan
-    V->>V: regressions? drop most-suspected patch, rebuild (≤5 rounds)
-    V-->>API: verification + patch
-    D->>API: open PR
-    API->>GH: branch, commit(s), PR with evidence table
+    Re->>Ve: patches that apply cleanly
+    loop until a round is clean
+        Ve->>Ve: apply, rebuild, re-scan, compare
+        Ve->>Ve: build, page or count worse? reject that patch
+    end
+    Ve-->>D: before and after per root cause
+    D->>D: person approves or rejects
 ```
 
-### 6.1 Fix run stages
+### 4.1 Analysis (no model)
 
+The project is built with its own Vite configuration plus one plugin that adds
+`data-a11y-src="file:line:col"` to every DOM element in JSX. That build is served locally and
+re-scanned with the same scanner as the crawl. Each finding then carries its source line and its
+ancestors' lines. The ancestors matter for problems fixed in a parent, such as a missing `main`.
+The tags exist only in this throwaway build and never reach a patch.
+
+On the sample shop, 523 of 553 violations (95%) mapped to a source line. The rest sit on markup
+outside JSX, such as `<html>` in `index.html`, and are matched by a fingerprint of the rule, page,
+position-free selector and element skeleton.
+
+Pages built from one template share their source, so a run scans at most 3 pages per template
+(`/products/:id`) and 60 in total.
+
+### 4.2 Root cause (no model)
+
+Findings are grouped by what has to change:
+
+| Failure | Grouped by |
+|---|---|
+| Colour contrast | The CSS custom property that defines the failing colour |
+| Content outside landmarks | The outermost wrapper element |
+| Page language | The root HTML file |
+| Everything else | Rule family and source file |
+
+On the sample shop, 553 violations on 15 pages become 22 root causes. One token, `--color-muted`,
+explains 217 of them.
+
+### 4.3 Remediation (computed first, then one model call per file)
+
+- **Contrast** is computed. The token's lightness moves in small steps, with hue and saturation
+  kept, until it meets the required ratio against every background it was found on. If it is used
+  on both light and dark backgrounds, no single value works, and the item goes to a person.
+- **Page language** is computed. `lang="en"` is added to `<html>`, and the explanation tells the
+  reviewer to change the code if the site is in another language.
+- **Everything else** goes to the model, one call per source file, covering every root cause in
+  it. That keeps edits to a file consistent and makes the number of calls follow the number of
+  files, not the number of failures. Screenshots of failing images are attached.
+
+The model returns find/replace pairs. Code applies them, and only if:
+
+- `find` occurs exactly once in the file;
+- the edit is to the file the model was asked about, because the file name comes from code;
+- the target still exists after earlier patches. If an earlier patch already made the change, the
+  root cause is folded into that patch. If it changed the surrounding code, the edit is rebased.
+
+A patch that uses a CSS class no stylesheet defines is flagged for the reviewer. When the source
+does not show what a link or image is for, the prompt tells the model to ask instead of guessing,
+and that question goes to a person.
+
+### 4.4 Verification (no model)
+
+1. Apply all patches to a clean copy, rebuild, and re-scan the same pages.
+2. If the build breaks, find the patch at fault and reject it. The build error usually names the
+   file. If several patches edit that file, or no file is named, a binary search finds the patch.
+3. Check that every page still shows what it showed. A page that crashes, shrinks, or loses images,
+   links, buttons or fields has no failures to report, and would otherwise look fixed.
+4. Compare failures as multisets keyed by page, rule and source location. Contrast failures also
+   include the two colours, so swapping one failing colour for another is still a failure. Source
+   positions in the patched build are first mapped back to the original code, so a patch that adds a
+   line does not make the failures below it look both fixed and new.
+5. When a page is damaged or gains a failure, find the patch responsible. If the element's source
+   names one patch, that is the one. Otherwise, a binary search over the patches finds it. Reject
+   it and start again.
+6. Reject patches that removed no failure, and scan once more without them.
+
+This repeats until a round is clean, for at most 10 minutes. The reported count is therefore a scan
+of exactly the accepted patches. Each one is `verified` (all its failures gone) or `partial` (some
+gone). If no clean round is reached in time, no patch is accepted.
+
+### 4.5 Tiers and delivery
+
+| Tier | What | What happens |
+|---|---|---|
+| Safe | Computed and verified | Accepted automatically |
+| Approve | Verified model patches | Wait for a person |
+| Human | No patch, a rejected patch, or an open question | Listed with the reason |
+
+Accepted patches download as one unified diff for `git apply`. They can also be opened as a GitHub
+pull request, with one commit per root cause on top of the exact commit that was analysed, so a
+reviewer can drop a single fix. A patch written on top of one that was not accepted is left out and
+named. The pull request path is tested end to end against a local stand-in for the GitHub API over
+real Git repositories. It has not been used on github.com, and it is switched off on the public demo.
+
+---
+
+## 5. Model gateway
+
+`backend/app/llm.py` is the only module that talks to a model.
+
+- **Failover.** Providers are tried in order: Gemini, Groq, OpenRouter, using whichever keys are
+  set. Inside Gemini, five Flash models are tried in turn, because each has its own free quota.
+- **Remembering what is busy.** A model that is overloaded or takes longer than 45 s moves to the
+  back of the list for two minutes. A model with no quota left, or that is not available to the
+  key, is skipped for an hour.
+- **Cache.** Answers are stored under a hash of the system prompt, prompt and images. Repeating a
+  run on unchanged code needs no new calls.
+- **Pacing and budgets.** Calls to a provider are spaced out. One question starts no new request
+  after 150 s, so models that hang cannot hold the fix worker. A run stops asking after 15 minutes
+  of model time or three failed files in a row, and lists the skipped files.
+- **Log.** Model requests are written to `llm_calls` with provider, model, latency, cache hit and
+  error.
+
+With no key at all, the loop still runs with computed fixes only. On the sample shop that takes
+553 violations to 303, without a model.
+
+Free-tier prompts may be used by providers to improve their products, so do not run private code
+through free keys.
+
+---
+
+## 6. State
+
+```mermaid
+erDiagram
+    SCANS ||--o{ PAGES : has
+    PAGES ||--o{ FINDINGS : has
+    SCANS ||--o{ REMEDIATION_RUNS : "fixed by"
+    REMEDIATION_RUNS ||--o{ ROOT_CAUSES : groups
+
+    SCANS {
+        string id
+        string target_url
+        int max_pages
+        string status
+    }
+    PAGES {
+        string url "unique per scan"
+        string status
+        int attempts
+        string worker
+        datetime queued_at
+        datetime started_at
+        datetime finished_at
+    }
+    FINDINGS {
+        string rule_id
+        string kind "violation or review"
+        string state "initial or interaction"
+        json target
+        json data
+    }
+    REMEDIATION_RUNS {
+        string stage
+        json events "agent log"
+        json stats "baseline, model, verification"
+    }
+    ROOT_CAUSES {
+        string family
+        string tier
+        json edits
+        string diff
+        string status
+        string decision
+        json verification "before and after"
+    }
 ```
-queued → source_mapping → grouping → fixing → verifying → ready | partial | failed
-                                                  ↺ drop a patch and re-verify (≤5 rounds)
-```
 
-All stages run inside one task, and each stage writes its output to Postgres before the
-next one starts. If the worker dies, the redelivered task resumes from the last
-completed stage instead of starting over. Splitting the stages into separate tasks is
-left for later. It only matters once several fix runs need to share a pool.
-
-### 6.2 Source mapping (deterministic)
-Mapping a DOM element back to a line of source code is the hardest part of automated
-fixing. A11yPilot does not guess at it. It makes the build tell it.
-
-1. Clone the repo at a pinned commit, and build it with a small Vite plugin. The plugin
-   adds `data-a11y-src="file:line:col"` to every DOM JSX element, at compile time.
-2. Serve that build, and re-scan the original scan's pages with the same `scan_page`
-   function.
-3. Each finding now carries the exact source line of its element, plus the chain of
-   source lines of its ancestors. The ancestor chain matters for issues such as a missing
-   `main` landmark, which are fixed in a parent component.
-
-The tag is used only for analysis. The patch is applied to the untouched source, so the
-attribute never reaches the user's code. When an element has no tag, the finding falls
-back to its fingerprint (section 5). This happens for markup in `index.html`, or markup
-injected outside JSX.
-
-### 6.3 Grouper (deterministic, no LLM)
-- Group by **source location**. Every finding that points at the same `file:line` is one
-  root cause, however many pages it appears on. A shared component such as `Header.jsx`
-  becomes one root cause, and one edit fixes every instance of it.
-- Group contrast failures by **CSS custom property**. The recorded foreground colour is
-  resolved to the `--token` that defines it, so one token can explain contrast failures
-  across the whole site.
-- Findings with no source location and no fingerprint match are marked `needs_human`.
-  They are listed in the report and never guessed at.
-
-### 6.4 Deterministic fixers (no LLM)
-Some fixes have a single correct answer, so code computes them:
-
-- **Contrast:** change the token's value along its lightness axis until it reaches at
-  least 4.5:1 (or 3:1 for large text) against every recorded background colour. The
-  change is the smallest one that passes. The ratio is computed with the WCAG formula,
-  not estimated.
-- **Page language:** add `lang` to `<html>` in `index.html`.
-
-### 6.5 File remediator (LLM, one call per source file)
-**Input:** one source file, plus every remaining root cause located in it. Each root
-cause includes the rule, the WCAG criterion, the line, example HTML and axe's failure
-summary.
-
-**Output schema:**
-`{edits: [{find, replace}], notes: [{root_cause_id, explanation, fixed | needs_human}]}`.
-
-One call per file, rather than per root cause, has two benefits:
-
-- **No conflicts.** Edits to the same file come from one answer, so they cannot overlap
-  or contradict each other.
-- **Fewer calls.** The number of calls equals the number of files with LLM-fixable
-  issues. This matters because free tiers cap requests per day as well as per minute.
-
-Code checks every edit before it is accepted:
-
-- `find` occurs exactly once in the file at the pinned commit.
-- The total change is within the line cap, and does not delete elements or text content.
-- Rule-specific checks pass. For example, alt text must not be empty unless the image is
-  decorative.
-
-If an edit is rejected, the model gets one retry with the reason. If the retry is also
-rejected, the affected root causes are marked `unfixable`.
-
-**Alt text (optional):** Gemini Flash accepts images. For `image-alt` root causes, the
-image can be sent with the prompt so the alt text describes what is really in it.
-
-### 6.6 Verifier (deterministic)
-1. Apply every accepted patch to a clean worktree at the pinned commit. Build it, serve
-   it, and re-scan the original page list with the source-tag build, so findings can be
-   compared by location.
-2. Compare before and after. The diff key is **(page, rule, source location)**, with the
-   fingerprint as the fallback:
-   - **fixed**: the finding was present before and is absent now.
-   - **regressed**: the finding is new.
-   - **unchanged**: the finding was present before and is still present.
-3. If the build fails or anything regressed, drop the patch most likely to blame. That is
-   the patch whose file and lines are closest to the regressed elements' source
-   locations, or the patch that touched the file where the build failed. Then rebuild and
-   re-scan, for at most 5 rounds.
-4. A root cause counts as `fixed` only if all its findings are gone in the final round.
-   Store the diff and the per-root-cause table. These are the numbers the PR and the
-   demo show.
-
-### 6.7 Delivery
-- **Patch:** `git diff` of the verified edits, available for download.
-- **PR:** a branch named `a11ypilot/<fix-run-id>`. Step 3 moves to one commit per root
-  cause, so a reviewer can drop any single fix. The PR body contains a table with the
-  root cause, WCAG criterion, file and line, instances fixed and pages affected, followed
-  by the *needs human review* list. Every number comes from the verification table.
+Two more tables, `llm_cache` and `llm_calls`, belong to the model gateway. A third, `owners`, records
+which browser started a scan or fix run (section 8). Browser workers keep
+nothing between jobs. The fix worker keeps source copies on a volume shared with the API, which
+reads them to build patch files. Dashboard metrics are computed from the timestamps above.
 
 ---
 
 ## 7. Failure handling
 
-| Failure | Detection | Response | Status |
-|---|---|---|---|
-| Worker process killed mid-page | Message stays unacknowledged (`acks_late`, `task_reject_on_worker_lost`) | Redis redelivers it after the 40 s visibility timeout. The task deletes the earlier attempt's findings and re-runs | Built |
-| Duplicate delivery of a finished page | `page.status == "done"` at task start | No-op | Built |
-| Page times out or errors | Soft time limit (30 s), exceptions | Retry up to 3 attempts with backoff of 2 s × attempt, then `failed`. The scan still completes | Built |
-| Chromium crashes inside a worker | `browser.is_connected()` is false | Relaunch on the next job | Built |
-| Concurrent workers overshoot `max_pages` | — | Scan row `SELECT … FOR UPDATE` and the unique `(scan_id, url)` constraint | Built |
-| Scan URL or sub-request targets an internal network | DNS resolution check | Refused (API) or aborted (browser route) | Built |
-| Redis restarts and loses messages | Pages stuck `running` or `queued` with no job | Reaper task on Celery beat, every 30 s: requeue pages `running` for longer than 2× the hard limit, and pages `queued` for longer than 2 min. The task is idempotent, so a false positive costs only a duplicate no-op. Redis AOF on | In progress |
-| Postgres briefly unavailable | Connection error in a task | ➕ `autoretry_for` on DB errors with backoff. `pool_pre_ping` is already on | Planned |
-| LLM 429 or 5xx | HTTP status | Token bucket prevents most of these. Otherwise back off, then move to the next provider. Circuit breaker per provider | Planned |
-| All free quotas spent | Every provider is refusing | Computed fixes (contrast, lang) still go through. Files still waiting for a model call are marked `awaiting_model`, and the fix run becomes `partial`. It can resume later from the cache, with nothing lost | Planned |
-| Invalid or hallucinated model output | Pydantic validation, edit validators | One repair retry, then `unfixable`. Never applied | Planned |
-| Remediate worker dies mid-run | Message redelivered (`acks_late`) | Resume from the last stage recorded in Postgres | Planned |
-| Patched site fails to build | Non-zero build exit | Drop the patch for the file named in the build error, rebuild (≤5 rounds) | Planned |
-| A fix causes new violations | New (page, rule, source location) keys in the re-scan | Drop the most-suspected patch, then re-verify (≤5 rounds) | Planned |
-| Source repo is unreachable or private without a token | `git clone` failure | Fix run `failed` with a clear message. Scan results are unaffected | Planned |
+| Failure | What happens |
+|---|---|
+| Browser worker killed mid-page | The job was not acknowledged, so Redis gives it to another worker once a 40 s timeout has passed; workers look for such jobs about every 10 s. Findings from the lost attempt are deleted first. A reaper also requeues pages left `running` for 90 s |
+| Worker dies after saving a page, before enqueuing its links | The reaper requeues pages that wait 2 minutes while the queue is empty |
+| A page that kills its worker every time | Given up after 3 attempts |
+| The same page delivered twice | A page already `done` is skipped |
+| Page error or timeout | Up to 3 attempts with growing delays (one on a site with very slow pages), then marked `failed` with a readable reason; the crawl carries on |
+| A page script that never ends, or a Chromium crash | That browser is killed and replaced; the worker carries on |
+| Error pages (403, 404, 500) | Recorded as failed pages, not scored as the site. A scan that read no page is `failed`, not "0 violations" |
+| Database deadlock while saving | The transaction rolls back and is tried up to 3 times |
+| Model busy or slow | Next model, then next provider; three passes in all, then the file is listed for a person |
+| Model key missing or rejected, or today's quota used up | No pointless retries. The dashboard says which it is, and computed fixes still run |
+| Unusable model answer | An answer in the wrong shape goes to the next model and is not cached. An edit whose target is missing or ambiguous is never applied |
+| A patch breaks the build or a page, or adds failures | That patch is rejected and the others are verified without it |
+| Fix run raises an error | The run is marked `failed` with the reason; scan results are untouched |
+| A waiting fix run is delivered twice | It runs once: a run that has left `queued` is not started again |
+| The build container is missing or restarts | The run is marked `failed`. It never falls back to building in the fix worker |
+| Fix worker restarts mid-run | The run is marked `failed`, so it can be started again |
 
-The demo includes a live kill test: `docker kill` one worker during a scan. The
-dashboard then shows the page retried on another worker, `pages_failed = 0`, and the
-same finding totals as a clean run.
+In a real Gemini run on Dec 6, one patch left a `<label>` unclosed and broke the build, and another
+added landmark failures. Both were rejected, and 18 patches were kept.
 
----
-
-## 8. Security
-
-- **SSRF:** scan URLs and every browser sub-request are resolved and refused if they
-  point at private, loopback, link-local, reserved or multicast addresses. The only
-  exceptions are the hosts in `ALLOWED_PRIVATE_HOSTS`. Built.
-- **Isolation:** browser workers run as the non-root `pwuser`, with a fresh context for
-  each page and per-container memory and CPU limits. Built.
-- **Untrusted build code:** the source-mapping and verify stages run the target repo's `npm` scripts, which is
-  arbitrary code. The build runs as a subprocess with an emptied environment, so it gets
-  no GitHub token or LLM keys. It also has a time cap and the container's resource
-  limits. The remediate worker does hold those keys, so in the public demo fixing is
-  limited to an allow-list of repositories. Moving builds into a separate sandbox
-  container with no secrets is on the roadmap.
-- **Prompt injection from page content:** page HTML and source code go into prompts as
-  data. The model can only return schema-shaped JSON. Its edits are limited to the files
-  that the deterministic grouper chose, and are checked by code. The model has no tools.
-- **Secrets:** the GitHub token and model keys are environment variables, available
-  only to the API and agent containers. The token is fine-grained and scoped to one
-  repository.
+**Known gap:** a fix run does not resume where it stopped. It has to be started again, although
+cached model answers are reused.
 
 ---
 
-## 9. Scalability plan
+## 8. Security and guardrails
 
-### 9.1 How each stage scales
+- **Requests to internal networks.** Chromium has no direct network access. Every connection,
+  including redirects and WebSockets, goes through a small proxy in the worker
+  (`backend/app/netguard.py`). It resolves the name, refuses any address that is not on the public
+  internet, and connects to the address it checked, so a second DNS answer cannot change the
+  target. The bundled shop is on an allow-list.
+- **Isolation.** Containers for the workers run as a non-root user with memory and CPU limits.
+  Each page gets a fresh browser context. Browser workers are given no keys.
+- **Code under repair.** Installing and building a project runs its code. This happens only in the
+  `builder` container (`backend/app/builder.py`), which has no network interface, no keys, no access
+  to other runs' files, a read-only root file system, and a separate user for project code. Source
+  goes in and the built site comes out as tar files over a Unix socket, and links in the result are
+  dropped. npm downloads leave through the same guard as the scanner, with no private host allowed.
+  Install scripts are off, steps have time limits, and whatever a step leaves running is killed.
+- **Model output.** The model has no tools and cannot choose files or run commands. Page HTML and
+  source code reach it as data, and its edits go through the checks in section 4.
+- **Public demo.** Fixes run only on the bundled shop, pull requests are off, scans are capped at
+  100 pages, and there are limits of 20 unfinished scans and 5 unfinished fix runs in total, and of 2
+  scans and 1 fix run per visitor. Only the browser
+  that started a scan or fix run can cancel it or decide on its patches. The browser keeps a random
+  id and the database stores only its hash.
 
-| Stage | Unit of work | Scales with | Bottleneck to watch |
-|---|---|---|---|
-| Crawl and scan | 1 page | Browser workers (≈1 vCPU and 1 GB each) | Host CPU. The crawl frontier is narrow early in a crawl (only the home page is known at first). The scan row lock taken when inserting links. The target site's capacity |
-| Source map and group | 1 fix run | Remediate containers | One instrumented build plus one re-scan of the scan's pages |
-| Remediate | 1 source file | **Capped by model rate limits**, not hardware | Free-tier requests per minute **and per day**. One call per file keeps calls at about the number of files with LLM-fixable issues, not the number of findings. Contrast and lang fixes need no calls |
-| Verify | 1 fix run | Remediate containers | Build time of the target project × rounds (≤5) |
+**Known limits**
 
-The crawl stage is the one that scales with workers. The remediation stage scales with
-grouping, computed fixes and caching, not with hardware, because the free model tiers
-set a fixed number of requests per minute and per day. The write-up states this openly.
+- The build container shares the host's kernel, and project code can reach the public internet
+  through the guard, because npm needs it. The public demo therefore still repairs only its own shop.
+- Chromium runs without its own sandbox inside the worker containers, which can reach Postgres and
+  Redis. A page with a working Chromium exploit could reach them too.
+- There are no user accounts. The browser id above is not a login: anyone with the demo link can
+  start scans and read every result, and clearing the browser's storage gives up control of a run.
 
-### 9.2 Beyond one host
-Workers hold no state, so moving past one VM requires no code changes:
+---
 
-- Point more worker hosts at the same Redis and Postgres.
-- Move Postgres and Redis to managed services, and autoscale workers on `pages` queue
-  depth (for example, KEDA on Kubernetes).
-- Add a per-origin concurrency cap (a Redis semaphore) before scanning third-party
-  sites, so a large pool cannot overload one site.
-- At high volume, partition `findings` by scan, and keep live progress counters in Redis
-  instead of running `COUNT(*)` on `pages`.
+## 9. Scaling, measured
 
-### 9.3 Benchmark protocol (1, 4 and 8 workers)
+`scripts/bench.py` measured the crawl on Dec 3, 2026, on one laptop (16 logical CPUs, Docker
+Desktop on WSL2) against the sample shop with 200 products. Each worker had 1 CPU, 1 GiB and one
+page at a time. Each row is the mean of 3 runs after a discarded warm-up.
 
-**Setup**
+The crawler has since gained the network guard and page checks, which made a page about 10% slower
+in a side-by-side test (1.46 s against 1.32 s). The benchmark has not been repeated.
 
-- **Target:** BrightCart with a benchmark catalogue large enough that every run does the
-  same work. ➕ Add a `CATALOG_SIZE` build argument so the site generates enough product
-  and blog pages, then use `max_pages = 150`. This gives the 8-worker run enough work to
-  show steady-state throughput.
-- **Host:** one machine, the same for all runs. Record its vCPU count and RAM with the
-  results.
-- **Procedure:** for each N in {1, 4, 8}, run `docker compose up -d --scale worker=N`,
-  wait until N workers answer the ping, flush the Redis queue, then do 3 runs. Report the
-  median, and show the min and max.
-- **Automation:** ➕ `scripts/bench.py` starts the scan, polls until it finishes, pulls
-  `/api/scans/{id}` and `metrics.json`, samples `docker stats` every 2 s, and writes
-  `bench/results.json` and a Markdown table.
+| Workers | Pages | Elapsed (s) | Pages/s | Speed-up | Efficiency | Mean page (ms) | p95 page (ms) | Failed | Violations per run |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 212 | 328.3 | 0.65 | 1.00x | 100% | 1521 | 1751 | 0 | 9,594 |
+| 4 | 212 | 95.9 | 2.21 | 3.42x | 85% | 1743 | 2070 | 0 | 9,594 |
+| 8 | 212 | 71.4 | 2.97 | 4.59x | 57% | 2450 | 3049 | 0 | 9,594 |
 
-**What to measure.** Everything except host CPU and RAM is already recorded per page in
-Postgres.
+The p95 column is the mean of the three per-run p95 values. The last column is the correctness
+check: all 9 crawls reported the same number of violations, so adding workers did not lose or
+duplicate any.
 
-| Metric | Source | Why |
-|---|---|---|
-| Wall-clock crawl time (`elapsed_s`) | scan `started_at` → `finished_at` | Headline speed |
-| Throughput (`pages_per_s`) | pages done ÷ elapsed | Headline scaling |
-| Speedup S(N) = T(1) / T(N) and efficiency S(N) / N | derived | Shows how close to linear the scaling is |
-| Mean and p95 page scan time | `pages.duration_ms` | Should stay flat as N grows. If it rises, workers are contending for CPU |
-| Mean queue wait | `started_at − queued_at` | Falls as workers are added, until the frontier runs out of pages |
-| Per-worker page counts | `pages.worker` | Load balance (`prefetch_multiplier = 1`) |
-| Retries and failed pages | `attempts`, `status` | Reliability under load |
-| Findings total and per rule | `findings` | **Correctness check:** must be the same for every N |
-| Host CPU % and RAM | `docker stats` | Explains where scaling stops |
-| Kill test (4 workers) | kill 1 worker mid-run | `pages_failed = 0`, `retried_pages ≥ 1`, findings equal to the baseline |
+**Kill test.** With 4 workers, one was killed in the middle of a page. Another worker picked the
+page up 37.5 s later. The crawl finished 212 pages with none failed and the same 9,594 violations.
+That time depended on luck, because workers then looked for lost jobs only every 100 s; about 75 s
+was seen once later. They now look about every 10 s. In two later tests, a small scan finished 50 and
+51 s after a worker was killed.
 
-**Agent-stage metrics, recorded per fix run:** root causes; findings covered; LLM calls
-(total, cached, by provider); tokens in and out; mean call latency; edits proposed,
-accepted and rejected; build time; findings fixed, unchanged and regressed; and root
-causes fixed, needing a human, and unfixable.
+**Many visitors.** With 15 simulated visitors on the demo limits, no scan was refused and everyone's
+first result came within 3 s. This ran on a 4-CPU cloud machine without Docker, not on the laptop that
+hosts the demo. Finishing every scan still takes as long as the pages take.
 
-### 9.4 Results
+**Where it stops.** From 4 to 8 workers, the time per page rises 40% while the workers use about
+4.9 of their 8 CPUs, so their own CPU is not the limit. The single sample-site server, Postgres
+and the laptop's physical cores are likely causes. This has not been isolated.
 
-Filled in only from `bench/results.json`. Blank until measured.
+**What does not scale with workers.** Fix runs go one at a time, and free model quotas limit them
+more than hardware does. Grouping, computed fixes, template sampling and the cache keep the number
+of calls low: 10 to 12 calls for 553 violations in the recorded runs.
 
-| Workers | Pages | Elapsed (s) | Pages/s | Speedup | Efficiency | Mean page (ms) | p95 page (ms) | Mean queue wait (ms) | Retries | Failed | Findings |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | | | | 1.0 | 1.0 | | | | | | |
-| 4 | | | | | | | | | | | |
-| 8 | | | | | | | | | | | |
-
-Host: _to record_ · Runs per row: 3 (median shown)
+**Beyond one machine.** Browser workers need only Redis and Postgres, so more hosts can join the
+same queue. The fix worker and the API share a disk volume, which would have to become shared
+storage. Neither has been tested across machines.
 
 ---
 
 ## 10. Deployment
 
-Production uses the same `docker-compose.yml` as development, on one VM, with Caddy in
-front for TLS. The services are:
-
-- `postgres`, `redis` (AOF on)
-- `api`
-- `worker` (×N)
-- ➕ `remediate`
-- ➕ `beat` (reaper)
-- `frontend`
-- `sample-site`
-
-Secrets go in a `.env` file on the VM. A public demo instance limits `max_pages`, the
-scan rate per IP, and fixing to allow-listed repositories.
-
-**Open decision: hosting.** The host has not been chosen yet. Any host must meet these
-requirements:
-
-- About 1 vCPU and 1 GB of RAM for each browser worker, so 8 workers need roughly 8 vCPU
-  and 8 GB.
-- Services that stay running. A free tier that caps a service at 0.5 GB of RAM or puts
-  it to sleep when idle cannot run Chromium workers.
-- Docker Compose, or an equivalent way to run several services that share Redis and
-  Postgres.
-
-The options under consideration are:
-
-- **A single VM.** Examples are a free-tier cloud VM, or one paid for with student
-  credits. This needs no changes, because the same `docker-compose.yml` is used.
-- **A managed platform such as Railway.** Each service is deployed separately, and
-  billing is by usage.
-
-The benchmark host in section 9.3 is recorded separately and can differ from the demo
-host.
+One Compose file runs everything, and an override adds HTTPS, restart policies and demo limits.
+The live demo runs on a spare laptop with 4 browser workers, behind Caddy and Tailscale Funnel.
+See [deploy/README.md](deploy/README.md) and [deploy/LAPTOP.md](deploy/LAPTOP.md).
 
 ---
 
-## 11. Roadmap
+## 11. Not built yet
 
-**Hackathon week (to Dec 7)**
-
-1. ✅ Distributed crawl and scan, interaction scanning, crash recovery, measured
-   metrics, dashboard, sample site.
-2. **Step 2, in progress:** the reaper and Redis AOF, source-tag mapping, the LLM
-   gateway, the Grouper, computed fixes, the file remediator and the Verifier, with
-   patch download.
-3. **Step 3:** one PR commit per root cause, the benchmark catalogue and `bench.py`. Run
-   the 1/4/8 benchmark and fill in section 9.4.
-4. Deployment, README and the demo video.
-
-**After the hackathon**
-
-- **CI mode:** a GitHub Action that scans a preview deploy for each PR and comments with
-  new violations only. This uses fingerprints compared against the main branch.
-- **More checks than axe:** keyboard traversal (focus order, focus traps, visible focus)
-  driven by Playwright, and screen-reader name checks through the accessibility tree.
-- **Source mapping beyond Vite and React:** equivalent build plugins for webpack,
-  Next.js, Vue and Svelte. Server-rendered templates would need their own approach.
-- **Authenticated crawling:** stored login scripts per site, run inside the isolated
-  context.
-- **Regression memory:** fixes accepted by reviewers become few-shot examples for the
-  file remediator in the same repo.
-- **Multi-host autoscaling:** workers on Kubernetes with KEDA on queue depth, a per-origin
-  politeness cap, and managed Postgres and Redis.
-- **Build sandbox:** run untrusted install and build steps in a throwaway container
-  that has no network credentials and no secrets.
-- **Self-hosted model option:** a local open-weights model behind the same gateway, for
-  private code that must not go to a free hosted tier.
+- Stronger isolation for builds and for Chromium than a shared kernel gives.
+- Resuming a fix run from its last stage, and several fix workers at once.
+- Source mapping beyond Vite and React JSX: Next.js, Vue, Svelte, server-rendered templates.
+- A GitHub Action that scans a preview build and reports only new failures.
+- Keyboard checks: focus order, focus traps, visible focus.
+- Crawling behind a login.
+- A per-site limit on parallel requests before crawling large third-party sites.

@@ -5,7 +5,26 @@ repository. Distributed browser workers find accessibility violations, AI agents
 them into root causes and write code fixes, and a verifier re-scans the patched build
 before anything is proposed as a pull request.
 
-> Built for the Zyrelyx Global AI Hackathon (Dec 1 to 7, 2026).
+> Built for the Zyrelyx Global AI Hackathon (Dec 1 to 31, 2026).
+
+**[Live demo](https://zalver.tailf6df42.ts.net)** · **[Architecture](ARCHITECTURE.md)** ·
+**[Benchmark](bench/RESULTS.md)** · **[Recorded model runs](bench/model-runs)**
+
+![A fix run in the dashboard: 553 violations before, 303 after, using computed fixes only](docs/ui/fix-result.png)
+
+## Try it in two minutes
+
+1. Open the [live demo](https://zalver.tailf6df42.ts.net) and press **Start scan**. The bundled
+   broken shop, BrightCart, is already filled in.
+2. When the scan is done, press **Find root causes and fix** and watch the four agents.
+3. Open a root cause to see its source lines, its diff and the before and after count from the
+   re-scan, then download the patch.
+
+On the demo, only the browser that started a scan or fix run can cancel it or approve its patches.
+Start your own scan to try that.
+
+The demo fixes only the bundled shop. If it has no model key set, it applies the computed fixes
+and lists the rest for a person. To run everything yourself, see [Run it](#run-it).
 
 ## Status
 
@@ -14,16 +33,19 @@ before anything is proposed as a pull request.
 | Discover: distributed crawl, axe-core scan, interaction-dependent issues | Working |
 | Live dashboard with measured crawl metrics | Working |
 | Worker failure recovery (late acks, job reclaim) | Working |
-| Source mapping: every finding traced to a file and line | Working |
+| Source mapping: findings traced to a file and line (95% on the sample shop) | Working |
 | Understand: root-cause clustering (design tokens, components, page shells) | Working |
 | Plan and execute: computed fixes plus model patches, in three tiers | Working |
 | Verify: rebuild, re-scan, reject patches that fix nothing or regress | Working |
 | Patch download (`git apply`) | Working |
-| Pull request on the source repo, one commit per accepted root cause | Working |
+| Pull request on the source repo, one commit per accepted root cause | Built; tested end to end against a local stand-in for GitHub, not on github.com; off on the demo |
 | Measured scaling benchmark (1, 4, 8 workers) and worker-failure test | Working, see [bench/RESULTS.md](bench/RESULTS.md) |
-| Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | Working; host being chosen |
+| Public deployment: HTTPS, demo limits, one command ([deploy/README.md](deploy/README.md)) | [Live](https://zalver.tailf6df42.ts.net) |
 
-## Architecture (current)
+## Architecture
+
+The full write-up, with failure handling, security and known limits, is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```
 React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findings)
@@ -41,13 +63,15 @@ React dashboard ──/api──> FastAPI ──> Postgres (scans, pages, findin
 - **Failure recovery.** Jobs are acknowledged only after they finish
   (`acks_late`), so if a worker dies mid-page, Redis hands the job to another worker after
   the visibility timeout (40 s). Retries clear the previous attempt's findings so nothing is
-  double counted. Failing pages are retried up to 3 times with backoff.
+  double counted. Failing pages are tried up to 3 times with backoff.
+- **Fair sharing.** Scans share the workers through queue priorities: every scan's first pages go
+  before anyone's later ones, and a site with very slow pages steps back until others are served.
 - **Measured metrics only.** Throughput, page latency, queue wait, retries and per-worker
   counts are computed from recorded timestamps in Postgres.
-- **Untrusted input.** Scan URLs and every request the page makes are checked: hosts
-  that resolve to private, loopback, link-local or reserved addresses are blocked unless
-  listed in `ALLOWED_PRIVATE_HOSTS` (the bundled sample site). Workers run as a non-root
-  user with memory and CPU limits.
+- **Untrusted input.** The browser has no direct network access. Every connection, including
+  redirects and WebSockets, goes through a proxy in the worker that refuses private and reserved
+  addresses, except hosts in `ALLOWED_PRIVATE_HOSTS` (the bundled sample site). Workers run as a
+  non-root user with memory and CPU limits.
 - **Honest results.** Findings are split into automatically detected violations,
   issues only found after interaction, and items axe could not decide (needs human
   review). Automated checks cover part of WCAG, so the app never claims full conformance.
@@ -60,9 +84,9 @@ Four agents run as stages of one persisted state machine; the dashboard follows 
 | Agent | What it does | Model calls |
 |---|---|---|
 | Analysis | Builds the project with a Vite plugin that tags every DOM element in JSX with `data-a11y-src="file:line:col"`, serves that build locally and re-scans every page. Each finding now carries its exact source line and the chain of ancestor lines. Items axe cannot decide go to a human-review list. | none |
-| Root cause | Groups findings by what has to change: contrast failures by the CSS custom property that produces the colour, landmark failures by the outermost wrapper, everything else by source file. 670 violations on the sample site become 22 root causes. | none |
+| Root cause | Groups findings by what has to change: contrast failures by the CSS custom property that produces the colour, landmark failures by the outermost wrapper, everything else by source file. 553 violations on 15 pages of the sample site become 22 root causes. | none |
 | Remediation | Computes what maths can solve: a new token colour that keeps the hue and meets the required ratio against every background it is used on, the page language. For the rest, one model call per source file covers every root cause in it (so edits to one file never conflict), with screenshots of failing images for vision. Edits are exact find/replace pairs that must match once. | one per file |
-| Verification | Applies every proposed patch, rebuilds, re-scans every page and compares element by element (source location, plus colours for contrast). Patches that fix nothing are rejected; when new failures appear, the patch most likely responsible (same file, or a token whose new colour is involved) is dropped and the build is retried, up to 5 rounds. | none |
+| Verification | Applies every proposed patch, rebuilds, re-scans every page and compares element by element (source location, plus colours for contrast). It rejects patches that fix nothing, add failures, break the build, or make a page crash or lose content, finding the patch at fault by source or by binary search. It repeats until a round is clean, so the final count covers exactly the accepted patches. | none |
 
 **Tiers.** *Safe* patches (computed and verified) apply automatically. *Approve* patches
 (verified, but they write words people will hear or change structure: labels, alt text,
@@ -88,9 +112,14 @@ model can also say so itself (`fixed_by`). Patches that add a CSS class no style
 the project defines are flagged for the reviewer.
 
 **Untrusted code.** Installing and building the project under repair runs its code. That
-happens only in the remediation worker, as a non-root user with CPU and memory limits,
-with `npm ci --ignore-scripts`, and in a subprocess whose environment is emptied so the
-model and GitHub keys are not visible to it.
+happens only in the `builder` container, which has no network, no keys and no access to the
+database, the job queue or other runs' files. The remediation worker sends it the source and
+gets the built site back over a Unix socket. Package downloads pass through the same guard
+as the scanner, so they can reach the public internet and nothing private. Every step ends
+by killing whatever the project left running, and install scripts are off
+(`npm ci --ignore-scripts`). Outside Docker Compose, without `BUILDER_SOCKET`, builds run in
+the worker itself with the keys removed from their environment. The sandbox shares the host's
+kernel, so the public demo still repairs only its own shop.
 
 ## From patch to pull request
 
@@ -101,7 +130,8 @@ The run records the exact commit it analysed. **Open pull request** then creates
 (safe patches plus the ones you approved), each message stating the cause, the fix and
 the verified before/after count, and opens a pull request listing what was fixed and
 what still needs a person. It uses the Git Data API, so nothing is cloned or pushed from
-the server. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
+the server. A patch that builds on one you did not approve is left out and named. This has been
+tested against a local stand-in for GitHub, not on github.com. Needs `GITHUB_TOKEN` (Contents and Pull requests: read and write).
 
 Large sites: pages built from the same template share their source, so verification
 re-scans at most 3 pages per template (`/products/:id`) and 60 pages overall.
@@ -175,19 +205,42 @@ sample-site server, Postgres and the laptop's physical cores; we have not isolat
 
 **Worker failure.** With 4 workers, a worker container was killed with `docker kill` in the
 middle of a page. Another worker picked that page up 37.5 s later (late acknowledgement,
-40 s Redis visibility timeout) and the crawl finished all 212 pages with none failed.
+40 s Redis visibility timeout). The crawl finished all 212 pages with none failed, and found the
+same 9,594 violations as the undisturbed runs.
+
+That time varied, because workers then looked for lost jobs only every 100 s. They now look about
+every 10 s: in two later tests, a small scan finished 50 and 51 s after a worker was killed.
+
+The crawler has since gained extra safety checks, which made a page about 10% slower in a
+side-by-side test (1.46 s against 1.32 s). The benchmark has not been repeated.
 
 Full table, CPU and memory: [bench/RESULTS.md](bench/RESULTS.md) and `bench/results.json`.
 
 ## Real model runs
 
-Two fix runs on the sample shop with a free Gemini key, on 15 representative pages of 212
-(at most 3 per page template). Full output, including every patch: [bench/model-runs](bench/model-runs).
+Four fix runs on the sample shop with a free Gemini key, on 15 representative pages (at most
+3 per page template). Full output of runs 1, 2 and 4, including every patch:
+[bench/model-runs](bench/model-runs). Run 4 is the one in the demo video.
 
 | Run | Code | Violations before → after (re-scan) | Patches verified / rejected | Model calls | Time |
 |---|---|---|---|---|---|
 | 1 | `d861be6` | 553 → 2 | 18 / 0 | 10 | 521 s |
 | 2 | `c634e12` | 553 → 0 | 21 / 0 | 12 | 422 s |
+| 3 | `2902ac2` | 553 → 61 | 18 / 2 | 12 | 224 s |
+| 4 | `640a747` | 553 → 166 | 16 / 4 | 12 | 298 s |
+
+The after counts are with every verified patch applied, including those that wait for a person.
+The three computed fixes that apply on their own take 553 to 303, with no model call.
+
+The verifier became stricter before run 4: it now also rejects patches that crash or empty a page. The recorded patches of runs 1 and 2 were checked again with it on 12 pages, which took 469
+violations to 2 and 469 to 0, with no page damaged.
+
+Results vary because the model does. In run 4 the build failed twice, on an unclosed `<nav>` in the
+shared header and an unclosed `<label>`. The verifier of that commit rejected every patch to a file
+that did not build, so a second header patch, which only added labels, went too. A fourth patch
+added landmark failures. That is why more violations remain. The verifier now looks for the one
+patch at fault in a file; run 4 has not been repeated with that change. In run 3 the verifier rejected one patch that broke the
+build and one that added landmark failures, and kept the rest.
 
 Run 1 showed what run 2 fixes. The first model in the chain answered 503 or timed out
 every time (90 s per timeout), so two files got no fix. Two root causes changed the same
@@ -207,13 +260,13 @@ and describes it on another. That is why patches that change words wait for a pe
 
 ```bash
 cd backend
-pytest                    # unit tests: contrast maths, clustering, edits, comparison
-pytest -m integration     # full agent loop on the sample site with a scripted model
+pytest                    # fast tests; the ones that need Postgres are skipped without it
+pytest -m integration     # needs Postgres, Node and Chromium
 ```
 
-The integration test needs Postgres, Node and Chromium. Its scripted model returns fixed
-edits, including one deliberately harmful patch, and checks that the good patches verify
-and the harmful one is rejected. It tests the loop, not model quality.
+The integration tests run the agent loop on the sample site and the scanner against hostile and
+broken pages. A scripted model stands in for the real one and includes a deliberately harmful
+patch, which must be rejected while the good ones verify. They test the loop, not model quality.
 
 ## Repository layout
 
@@ -223,9 +276,25 @@ frontend/      React + Tailwind dashboard
 sample-site/   Deliberately inaccessible demo shop
 ```
 
+## Limits
+
+- Fixes work on Vite projects with React JSX. Scanning works on public sites that
+  need no login.
+- Every fix result above is from the bundled shop, whose defects were planted on purpose. Fixes
+  have not been measured on other projects.
+- Automated checks cover part of WCAG. Passing them is not full conformance.
+
+More in [ARCHITECTURE.md](ARCHITECTURE.md#8-security-and-guardrails).
+
 ## Third-party components
 
 - [axe-core](https://github.com/dequelabs/axe-core) 4.11.0 (MPL-2.0), vendored in
   `backend/app/vendor/`.
-- [Playwright](https://playwright.dev), FastAPI, Celery, Redis, PostgreSQL, SQLAlchemy,
-  React, Vite and Tailwind CSS, used under their open-source licences.
+- [Heroicons](https://heroicons.com) (MIT), several icon outlines in `frontend/src/ui.jsx`. Its
+  licence text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- [Playwright](https://playwright.dev), FastAPI, Pydantic, Celery, Redis, PostgreSQL, SQLAlchemy,
+  React, React Router, Vite, Tailwind CSS, PostCSS, Autoprefixer, nginx, Caddy, httpx, psycopg and Uvicorn, used under their
+  open-source licences.
+- Models, through their public APIs: Google Gemini Flash, with Groq and OpenRouter as optional
+  fallbacks.
+- Built with [Claude Code](https://claude.com/claude-code) as a coding assistant.
