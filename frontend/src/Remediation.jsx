@@ -79,7 +79,7 @@ export function RemediationPanel({ scan }) {
         {!unavailable && <label className="text-sm font-medium">
           Source repository
           <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
-            placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
+            placeholder={demo ? 'The demo fixes the bundled shop' : 'sample (bundled) or https://github.com/…'}
             className="mt-1.5 block w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50" />
         </label>}
         {!unavailable && <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
@@ -150,7 +150,7 @@ function RunView({ id }) {
   return (
     <div className="space-y-6">
       <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
-      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker. Runs are handled one at a time.</p>}
+      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker, which handles one run at a time.{run.ahead > 0 && ` ${run.ahead} run${run.ahead === 1 ? ' is' : 's are'} ahead of yours.`} This page updates by itself.</p>}
       {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
       {m && AI_PROBLEM[m.problem || (m.configured?.length ? null : 'no_key')] && (
         <Notice>{AI_PROBLEM[m.problem || 'no_key']}</Notice>
@@ -177,7 +177,7 @@ function RunView({ id }) {
             <Icon name="download" /> Download every verified patch
           </a>}
           {!hasVerified && <p className="text-sm text-slate-700">No patch passed verification in this run, so there is nothing to download.</p>}
-          <PullRequestButton run={run} onDone={refresh} />
+          {hasVerified && <PullRequestButton run={run} canOpen={hasAccepted} onDone={refresh} />}
         </div>
       )}
 
@@ -196,7 +196,7 @@ function RunView({ id }) {
               To try it yourself, <a href="#/" className="font-medium underline underline-offset-2">start your own scan</a> or press Run again.
             </Notice>
           )}
-          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change} onChange={refresh} />
+          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change && !run.stats?.pull_request} onChange={refresh} />
         </div>
       ))}
 
@@ -205,7 +205,7 @@ function RunView({ id }) {
           {showLog ? 'Hide' : 'Show'} agent log ({run.events.length})
         </button>
         {showLog && (
-          <ol className="mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
+          <ol tabIndex={0} aria-label="Agent log" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
             {run.events.map((e, i) => (
               <li key={i}><span className="text-slate-400">{e.t != null ? `${e.t.toFixed(1)}s` : '–'}</span> <span className="text-indigo-300">{e.stage}</span> {e.msg}</li>
             ))}
@@ -235,22 +235,33 @@ function TierList({ causes, mergedInto, canChange, onChange }) {
   )
 }
 
-function PullRequestButton({ run, onDone }) {
+function PullRequestButton({ run, canOpen, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const pr = run.stats?.pull_request
   const source = run.stats?.source
   if (pr) {
     return (
-      <a href={pr.url} target="_blank" rel="noreferrer"
-        className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
-        View pull request #{pr.number} ({pr.commits.length} commits)
-      </a>
+      <>
+        <a href={pr.url} target="_blank" rel="noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
+          View pull request #{pr.number} ({pr.commits.length} commit{pr.commits.length === 1 ? '' : 's'})
+        </a>
+        {pr.left_out?.length > 0 && (
+          <span className="text-sm text-slate-700">
+            Left out, because {pr.left_out.length === 1 ? 'it builds' : 'they build'} on a patch you did not approve: {pr.left_out.join('; ')}.
+          </span>
+        )}
+        <span className="basis-full text-xs text-slate-600">Approvals are closed now that the pull request is open. Make further changes on its branch.</span>
+      </>
     )
   }
   const github = source?.host === 'github.com'
   if (!github) {
     return <p className="text-xs text-slate-600">Run against a GitHub repository to open a pull request.</p>
+  }
+  if (!canOpen) {
+    return <p className="text-xs text-slate-600">Approve at least one patch below to open a pull request.</p>
   }
   async function open() {
     setBusy(true)
@@ -411,7 +422,8 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
 
 function Diff({ text }) {
   return (
-    <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
+    // Focusable, because it scrolls: without that the keyboard cannot reach the cut-off part.
+    <pre tabIndex={0} role="group" aria-label="Patch" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
       {text.split('\n').map((line, i) => {
         const cls = line.startsWith('+') && !line.startsWith('+++') ? 'bg-emerald-100 text-emerald-900'
           : line.startsWith('-') && !line.startsWith('---') ? 'bg-red-100 text-red-900'

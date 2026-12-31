@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import logging
 import time
+from bisect import bisect
 
 from celery.exceptions import SoftTimeLimitExceeded
 from celery.signals import worker_ready
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import aliased
 from sqlalchemy.dialects.postgresql import insert
 
-from .celery_app import celery_app
+from .celery_app import PRIORITIES, celery_app
 from .db import Finding, Page, RemediationRun, Scan, session_scope, utcnow
 from .safety import normalise, origin_of, same_site, same_site_link
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
+LAST = PRIORITIES[-1]  # queue priority served when nothing else waits
+SLOW_PAGE_MS = 10_000
 RUN_LIMIT_S = 1800  # hard limit of one remediation run
 
 
@@ -51,8 +55,14 @@ def scan_page_task(self, page_id: int) -> None:
             given_up = page.scan_id
         else:
             given_up = None
+        # A site whose pages hang would hold every worker, so it waits until nobody else needs one.
+        first_in_line = (self.request.delivery_info or {}).get("priority", LAST) < LAST
+        step_back = given_up is None and first_in_line and _is_slow(s, scan.id)
     if given_up:
         _maybe_finish(given_up)
+        return
+    if step_back:
+        scan_page_task.apply_async((page_id,), priority=LAST)
         return
 
     with session_scope() as s:
@@ -100,9 +110,36 @@ def scan_page_task(self, page_id: int) -> None:
             _fail_or_retry(page_id, scan_id, attempts, f"could not save results: {type(exc).__name__}")
             return
 
-    for pid in new_page_ids:
-        scan_page_task.delay(pid)
+    enqueue_pages(new_page_ids)
     _maybe_finish(scan_id)
+
+
+def priority(place: int) -> int:
+    """Queue priority of the page at this place (0 = first) in its own scan; 0 is served first.
+
+    Everybody's first pages come before anybody's later ones, so each scan shows results at once.
+    The steps after that are wide on purpose: scans in the same step finish in the order they
+    started, where strict turn-taking would make all of them finish last.
+    """
+    return bisect((1, 5, 25, 50, 75, 100, 150, 200, 250), place)
+
+
+def _is_slow(s, scan_id: str) -> bool:
+    """Whether two pages of this scan already took very long, loaded or not."""
+    return s.scalar(select(func.count()).select_from(Page)
+                    .where(Page.scan_id == scan_id, Page.duration_ms > SLOW_PAGE_MS)) >= 2
+
+
+def enqueue_pages(page_ids: list[int]) -> None:
+    if not page_ids:
+        return
+    earlier = aliased(Page)
+    place = (select(func.count()).select_from(earlier)
+             .where(earlier.scan_id == Page.scan_id, earlier.id < Page.id).scalar_subquery())
+    with session_scope() as s:
+        jobs = s.execute(select(Page.id, place).where(Page.id.in_(page_ids)).order_by(Page.id)).all()
+    for page_id, n in jobs:
+        scan_page_task.apply_async((page_id,), priority=priority(n))
 
 
 def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) -> list[int]:
@@ -156,11 +193,9 @@ def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) 
             if link and link not in links:
                 links.append(link)
         if links:
-            existing = s.scalar(select(func.count()).select_from(Page).where(Page.scan_id == scan_id))
-            room = max(scan.max_pages - existing, 0)
-            for link in links[: room * 2]:  # some links already exist; insert ignores them
-                if room <= 0:
-                    break
+            known = set(s.scalars(select(Page.url).where(Page.scan_id == scan_id)))
+            room = max(scan.max_pages - len(known), 0)
+            for link in [x for x in links if x not in known][:room]:
                 stmt = (
                     insert(Page)
                     .values(scan_id=scan_id, url=link, depth=depth + 1, queued_at=utcnow())
@@ -170,7 +205,6 @@ def _record_result(page_id: int, scan_id: str, depth: int, origin: str, result) 
                 new_id = s.execute(stmt).scalar()
                 if new_id is not None:
                     new_page_ids.append(new_id)
-                    room -= 1
     return new_page_ids
 
 
@@ -202,14 +236,18 @@ def _fail_or_retry(page_id: int, scan_id: str, attempts: int, error: str) -> Non
     with session_scope() as s:
         page = s.get(Page, page_id)
         page.error = error
-        if attempts < MAX_ATTEMPTS:
+        page.duration_ms = int((utcnow() - page.started_at).total_seconds() * 1000)
+        s.flush()
+        # Trying again rarely helps on a site that hangs, and costs the whole time limit each time.
+        retry = attempts < MAX_ATTEMPTS and not _is_slow(s, scan_id)
+        if retry:
             page.status = "queued"
             page.queued_at = utcnow()
         else:
             page.status = "failed"
             page.finished_at = utcnow()
-    if attempts < MAX_ATTEMPTS:
-        scan_page_task.apply_async((page_id,), countdown=2 * attempts)
+    if retry:
+        scan_page_task.apply_async((page_id,), priority=LAST, countdown=2 * attempts)
     else:
         _maybe_finish(scan_id)
 
@@ -239,6 +277,13 @@ def remediate_task(self, run_id: str) -> None:
     from . import workspace
     from .agents import run_remediation
 
+    with session_scope() as s:
+        # A run that waited behind another one was delivered more than once (Redis repeats a job
+        # that a busy worker holds for longer than the visibility timeout). Run it once.
+        run = s.get(RemediationRun, run_id, with_for_update=True)
+        if run is None or run.stage != "queued":
+            return
+        run.stage = "preparing"
     try:
         run_remediation(run_id)
     except SoftTimeLimitExceeded:
@@ -285,9 +330,10 @@ STALE_QUEUED_S = 120
 
 
 def _queue_is_empty(queue: str) -> bool:
-    """Whether the broker holds no waiting job on this queue."""
+    """Whether the broker holds no waiting job on this queue, at any priority."""
     with celery_app.connection_for_read() as conn:
-        return conn.default_channel.client.llen(queue) == 0
+        channel = conn.default_channel
+        return not any(channel.client.llen(channel._q_for_pri(queue, p)) for p in PRIORITIES)
 
 
 @celery_app.task(name="reap_stale_pages")
@@ -298,6 +344,7 @@ def reap_stale_pages() -> int:
     - 'queued' for 2 minutes while the broker's queue is empty: the worker died after saving the
       page and before enqueueing its job (or the broker lost it).
     - remediation runs past their time limit: the worker was killed.
+    - remediation runs that wait although nothing is running and nothing is queued.
     Requeueing is safe because the task is idempotent per attempt, and scan_page gives a page up
     after MAX_ATTEMPTS.
     """
@@ -326,8 +373,16 @@ def reap_stale_pages() -> int:
                 RemediationRun.stage.not_in(("queued", "done", "failed"))))
             if (run.stats or {}).get("started_at", limit) < limit
         ]
-    for pid in ids:
-        scan_page_task.delay(pid)
+        # Waiting for two minutes with an idle fix worker and an empty queue: the job itself is gone.
+        # (While a run is going, the worker holds the next job itself, so the queue looks empty.)
+        busy = s.scalar(select(func.count()).select_from(RemediationRun).where(
+            RemediationRun.stage.not_in(("queued", "done", "failed"))))
+        lost_runs = [] if busy or not _queue_is_empty("remediate") else list(s.scalars(
+            select(RemediationRun.id).where(RemediationRun.stage == "queued",
+                                            RemediationRun.created_at < now - timedelta(seconds=STALE_QUEUED_S))))
+    enqueue_pages(ids)
     for run_id in overdue:
         _fail_run(run_id, "The fix worker stopped during this run. Start it again.")
+    for run_id in lost_runs:
+        _fail_run(run_id, "The job queue lost this run before it started. Start it again.")
     return len(ids)

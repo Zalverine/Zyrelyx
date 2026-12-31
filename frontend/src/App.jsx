@@ -164,7 +164,10 @@ function ScanList({ scans, error }) {
                   <span className="hidden text-sm tabular-nums text-slate-700 sm:block">
                     {s.violations != null ? `${s.violations.toLocaleString()} violation${s.violations === 1 ? '' : 's'}` : ''}
                   </span>
-                  <span className="justify-self-end sm:justify-self-start"><StatusBadge status={s.status} /></span>
+                  <span className="justify-self-end text-right sm:justify-self-start sm:text-left">
+                    <StatusBadge status={s.status} />
+                    {s.fixed && <span className="mt-1 block text-xs text-slate-600">Fix run finished</span>}
+                  </span>
                   <span aria-hidden="true" className="hidden text-slate-400 group-hover:text-indigo-600 sm:block"><Icon name="chevron" /></span>
                 </a>
               </li>
