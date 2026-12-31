@@ -8,6 +8,7 @@ the host name unresolved, and this proxy resolves the name, checks every address
 to the address it checked.
 
 It runs in a background thread of the process that owns the browser and listens on loopback.
+A second one, in the fix worker, is the build sandbox's only way to download packages (builder.py).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import asyncio
 import ipaddress
 import logging
 import threading
+from collections.abc import Collection
 
 from .config import ALLOWED_PRIVATE_HOSTS
 from .safety import UnsafeURL, resolve_public
@@ -27,7 +29,11 @@ OK, FAILED, NOT_ALLOWED, UNREACHABLE = 0, 1, 2, 4  # SOCKS5 reply codes
 
 
 class NetGuard:
-    def __init__(self) -> None:
+    def __init__(self, unix_path: str | None = None, allowed: Collection[str] | None = None) -> None:
+        """Listens on a loopback port, or on the Unix socket `unix_path` for the build sandbox.
+        `allowed`: private hosts that may be reached; ALLOWED_PRIVATE_HOSTS unless given."""
+        self.unix_path = unix_path
+        self.allowed = ALLOWED_PRIVATE_HOSTS if allowed is None else allowed
         # Private hosts the current scan may reach (the verifier's own local server).
         self.extra_hosts: tuple[str, ...] = ()
         # host -> why its last connection failed, so a page error can say what happened.
@@ -49,13 +55,16 @@ class NetGuard:
 
     def _run(self) -> None:
         self._loop = asyncio.new_event_loop()
-        server = self._loop.run_until_complete(asyncio.start_server(self._serve, "127.0.0.1", 0))
-        self.port = server.sockets[0].getsockname()[1]
+        if self.unix_path:
+            self._loop.run_until_complete(asyncio.start_unix_server(self._serve, self.unix_path))
+        else:
+            server = self._loop.run_until_complete(asyncio.start_server(self._serve, "127.0.0.1", 0))
+            self.port = server.sockets[0].getsockname()[1]
         self._ready.set()
         self._loop.run_forever()
 
     async def _connect(self, host: str, port: int):
-        if host in ALLOWED_PRIVATE_HOSTS or host in self.extra_hosts:
+        if host in self.allowed or host in self.extra_hosts:
             targets = [host]
         else:
             targets = await asyncio.to_thread(resolve_public, host, port)
@@ -81,6 +90,8 @@ class NetGuard:
             port = int.from_bytes(await reader.readexactly(2), "big")
             host = host.lower()
 
+            if len(self.failures) > 1000:
+                self.failures.clear()
             code = FAILED
             if command == 1:  # CONNECT is all a browser needs; UDP and BIND are refused
                 try:

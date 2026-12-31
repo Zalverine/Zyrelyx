@@ -21,6 +21,8 @@ COPY app ./app
 
 # Workspaces for repositories under repair; owned by the unprivileged user.
 RUN mkdir -p /work && chown pwuser:pwuser /work
+# Sockets between the fix worker and the build sandbox (app/builder.py), and the sandbox's own files.
+RUN mkdir -p /sandbox /build && chown root:pwuser /sandbox && chmod 770 /sandbox
 USER pwuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

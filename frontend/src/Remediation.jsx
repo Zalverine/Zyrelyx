@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { useDemo, useHealth } from './demo.js'
 import { Badge, Icon, Notice, Stat } from './ui.jsx'
@@ -34,7 +34,8 @@ const AI_PROBLEM = {
   busy: `The free AI models were busy a moment ago, so some patches may be missing. ${COMPUTED} Running again later fills the gaps.`,
 }
 
-const btnPrimary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60'
+// While a request runs, buttons are aria-disabled, not disabled: a disabled button loses keyboard focus.
+const btnPrimary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60 aria-disabled:opacity-60'
 const btnSecondary = 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 shadow-sm hover:bg-slate-50'
 
 export function RemediationPanel({ scan }) {
@@ -47,6 +48,7 @@ export function RemediationPanel({ scan }) {
   useEffect(() => { load() }, [scan.id])
 
   async function start() {
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
@@ -76,13 +78,13 @@ export function RemediationPanel({ scan }) {
             </p>
           </div>
         </div>
-        {!unavailable && <label className="text-sm font-medium">
+        {!unavailable && <label className="w-full text-sm font-medium sm:w-72">
           Source repository
           <input value={repo} onChange={(e) => setRepo(e.target.value)} disabled={demo}
-            placeholder={demo ? 'sample (bundled): only option on the demo' : 'sample (bundled) or https://github.com/…'}
-            className="mt-1.5 block w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-50" />
+            placeholder={demo ? 'The demo fixes the bundled shop' : 'sample (bundled) or https://github.com/…'}
+            className="mt-1.5 block w-full rounded-lg border border-slate-500 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600 disabled:bg-slate-50" />
         </label>}
-        {!unavailable && <button onClick={start} disabled={busy || scan.status !== 'done'} className={btnPrimary}>
+        {!unavailable && <button onClick={start} disabled={scan.status !== 'done'} aria-disabled={busy} className={btnPrimary}>
           {busy ? 'Starting…' : latest ? 'Run again' : 'Find root causes and fix'}
         </button>}
       </div>
@@ -101,6 +103,15 @@ export function RemediationPanel({ scan }) {
       {latest && <div className="p-6"><RunView key={latest.id} id={latest.id} /></div>}
     </section>
   )
+}
+
+// What a screen reader hears as a fix run moves from agent to agent.
+function announcement(run) {
+  if (run.stage === 'failed') return 'Fix run failed.'
+  const v = run.stats?.verification
+  if (run.stage === 'done') return v ? `Fix run finished: violations went from ${v.violations_before} to ${v.violations_after}.` : 'Fix run finished.'
+  const agent = run.stage !== 'queued' && STAGES.find((s) => s.match.includes(run.stage))
+  return agent ? `${agent.label} agent running.` : ''
 }
 
 function RunView({ id }) {
@@ -149,8 +160,9 @@ function RunView({ id }) {
 
   return (
     <div className="space-y-6">
+      <p role="status" className="sr-only">{announcement(run)}</p>
       <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
-      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker. Runs are handled one at a time.</p>}
+      {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker, which handles one run at a time.{run.ahead > 0 && ` ${run.ahead} run${run.ahead === 1 ? ' is' : 's are'} ahead of yours.`} This page updates by itself.</p>}
       {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
       {m && AI_PROBLEM[m.problem || (m.configured?.length ? null : 'no_key')] && (
         <Notice>{AI_PROBLEM[m.problem || 'no_key']}</Notice>
@@ -177,7 +189,7 @@ function RunView({ id }) {
             <Icon name="download" /> Download every verified patch
           </a>}
           {!hasVerified && <p className="text-sm text-slate-700">No patch passed verification in this run, so there is nothing to download.</p>}
-          <PullRequestButton run={run} onDone={refresh} />
+          {hasVerified && <PullRequestButton run={run} canOpen={hasAccepted} onDone={refresh} />}
         </div>
       )}
 
@@ -196,7 +208,7 @@ function RunView({ id }) {
               To try it yourself, <a href="#/" className="font-medium underline underline-offset-2">start your own scan</a> or press Run again.
             </Notice>
           )}
-          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change} onChange={refresh} />
+          <TierList causes={byTier[tier]} mergedInto={mergedInto} canChange={run.can_change && !run.stats?.pull_request} onChange={refresh} />
         </div>
       ))}
 
@@ -205,7 +217,7 @@ function RunView({ id }) {
           {showLog ? 'Hide' : 'Show'} agent log ({run.events.length})
         </button>
         {showLog && (
-          <ol className="mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
+          <ol tabIndex={0} aria-label="Agent log" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 mt-2 max-h-96 space-y-1 overflow-auto rounded-xl bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
             {run.events.map((e, i) => (
               <li key={i}><span className="text-slate-400">{e.t != null ? `${e.t.toFixed(1)}s` : '–'}</span> <span className="text-indigo-300">{e.stage}</span> {e.msg}</li>
             ))}
@@ -235,31 +247,43 @@ function TierList({ causes, mergedInto, canChange, onChange }) {
   )
 }
 
-function PullRequestButton({ run, onDone }) {
+function PullRequestButton({ run, canOpen, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const pr = run.stats?.pull_request
   const source = run.stats?.source
   if (pr) {
     return (
-      <a href={pr.url} target="_blank" rel="noreferrer"
-        className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
-        View pull request #{pr.number} ({pr.commits.length} commits)
-      </a>
+      <>
+        <a href={pr.url} target="_blank" rel="noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800">
+          View pull request #{pr.number} ({pr.commits.length} commit{pr.commits.length === 1 ? '' : 's'})
+        </a>
+        {pr.left_out?.length > 0 && (
+          <span className="text-sm text-slate-700">
+            Left out, because {pr.left_out.length === 1 ? 'it builds' : 'they build'} on a patch you did not approve: {pr.left_out.join('; ')}.
+          </span>
+        )}
+        <span className="basis-full text-xs text-slate-600">Approvals are closed now that the pull request is open. Make further changes on its branch.</span>
+      </>
     )
   }
   const github = source?.host === 'github.com'
   if (!github) {
     return <p className="text-xs text-slate-600">Run against a GitHub repository to open a pull request.</p>
   }
+  if (!canOpen) {
+    return <p className="text-xs text-slate-600">Approve at least one patch below to open a pull request.</p>
+  }
   async function open() {
+    if (busy) return
     setBusy(true)
     setError(null)
     try { await api.openPullRequest(run.id); await onDone() } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
   return (
     <>
-      <button onClick={open} disabled={busy} title="One commit per accepted root cause"
+      <button onClick={open} aria-disabled={busy} title="One commit per accepted root cause"
         className={btnPrimary}>
         <Icon name="code" /> {busy ? 'Opening…' : 'Open pull request'}
       </button>
@@ -345,7 +369,10 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const header = useRef(null)
   async function decide(decision) {
+    if (busy) return
+    if (decision === 'reset') header.current?.focus() // the Undo button is about to go away
     setBusy(true)
     setError(null)
     try { await api.decide(rc.id, decision); await onChange() } catch (e) { setError(e.message) } finally { setBusy(false) }
@@ -354,7 +381,7 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
   const canDecide = canChange && rc.tier === 'approve' && ['verified', 'partial'].includes(rc.status)
   return (
     <li className="overflow-hidden rounded-xl border border-slate-200">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50">
+      <button ref={header} onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-start gap-3 px-4 py-3 text-left focus-visible:-outline-offset-2 hover:bg-slate-50">
         <Badge className={STATUS[rc.status] || STATUS.pending}>{rc.status.replace('_', ' ')}</Badge>
         <span className="min-w-0 flex-1">
           <span className="block font-medium">{rc.title}</span>
@@ -398,9 +425,9 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
           {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
           {canDecide && (
             <div className="flex gap-2">
-              <button disabled={busy} onClick={() => decide('approved')} className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800">Approve patch</button>
-              <button disabled={busy} onClick={() => decide('rejected')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100">Reject</button>
-              {rc.decision && <button disabled={busy} onClick={() => decide('reset')} className="text-xs text-slate-600 underline">Undo</button>}
+              <button aria-disabled={busy} aria-pressed={rc.decision === 'approved'} onClick={() => decide('approved')} className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800">Approve patch</button>
+              <button aria-disabled={busy} aria-pressed={rc.decision === 'rejected'} onClick={() => decide('rejected')} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100">Reject</button>
+              {rc.decision && <button aria-disabled={busy} onClick={() => decide('reset')} className="text-xs text-slate-600 underline">Undo</button>}
             </div>
           )}
         </div>
@@ -411,7 +438,8 @@ function RootCauseCard({ rc, also = [], canChange, onChange }) {
 
 function Diff({ text }) {
   return (
-    <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
+    // Focusable, because it scrolls: without that the keyboard cannot reach the cut-off part.
+    <pre tabIndex={0} role="group" aria-label="Patch" className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white py-2 font-mono text-xs leading-5">
       {text.split('\n').map((line, i) => {
         const cls = line.startsWith('+') && !line.startsWith('+++') ? 'bg-emerald-100 text-emerald-900'
           : line.startsWith('-') && !line.startsWith('---') ? 'bg-red-100 text-red-900'
