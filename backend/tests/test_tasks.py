@@ -150,10 +150,16 @@ def test_interrupted_and_overdue_runs_end(db, monkeypatch):
             return [s.get(RemediationRun, i).stage for i in ids]
 
     monkeypatch.setattr(tasks, "_queue_is_empty", lambda q: False)
-    tasks.reap_stale_pages()
-    assert stages() == ["failed", "verifying", "queued"]
     again = []
     monkeypatch.setattr(tasks.remediate_task, "delay", again.append)
+    tasks.reap_stale_pages()  # the laptop was off for two hours
+    assert stages() == ["queued", "verifying", "queued"] and again == [ids[0]]
+    with session_scope() as s:
+        run = s.get(RemediationRun, ids[0])
+        run.stage, run.stats = "verifying", {**run.stats, "started_at": (utcnow() - timedelta(hours=2)).isoformat()}
+    tasks.reap_stale_pages()
+    assert stages() == ["failed", "verifying", "queued"]
+    again.clear()
     tasks.resume_interrupted_runs()  # the server restarted
     assert stages() == ["failed", "queued", "queued"] and again == [ids[1]]
     with session_scope() as s:

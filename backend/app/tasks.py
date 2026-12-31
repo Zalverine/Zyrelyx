@@ -367,7 +367,7 @@ def reap_stale_pages() -> int:
     - 'running' for 90 s: a page job has a hard limit of 35 s, so its worker is dead.
     - 'queued' for 2 minutes while the broker's queue is empty: the worker died after saving the
       page and before enqueueing its job (or the broker lost it).
-    - remediation runs past their time limit: the worker was killed.
+    - remediation runs past their time limit: the worker was killed. They start again, once.
     - remediation runs that wait although nothing is running and nothing is queued.
     Requeueing is safe because the task is idempotent per attempt, and scan_page gives a page up
     after MAX_ATTEMPTS.
@@ -413,8 +413,9 @@ def reap_stale_pages() -> int:
             elif seen < (now - timedelta(seconds=20)).isoformat():
                 lost_runs.append(run.id)
     enqueue_pages(ids)
-    for run_id in overdue:
-        _fail_run(run_id, "The fix worker stopped during this run. Start it again.")
+    for run_id in overdue:  # after a long outage this can come before the fix worker's own check
+        if not _restart_run(run_id):
+            _fail_run(run_id, "The fix worker stopped twice during this run. Start it again.")
     for run_id in lost_runs:
         _fail_run(run_id, "The job queue lost this run before it started. Start it again.",
                   only_waiting=True)
