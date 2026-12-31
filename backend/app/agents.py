@@ -544,13 +544,13 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
         for _, c in items]])
     lines = [f"File: {file}", "", _numbered(sources[file]), "", "Root causes in this file:"]
     images: list[str] = []
-    for n, (_, c) in enumerate(items, 1):
+    for number, (_, c) in enumerate(items, 1):
         locs = Counter(f.data.get("src") for f in c.findings)
-        lines.append(f"\n- root_cause_id {n} ({c.family}): {', '.join(sorted({f.rule for f in c.findings}))}")
+        lines.append(f"\n- root_cause_id {number} ({c.family}): {', '.join(sorted({f.rule for f in c.findings}))}")
         lines.append(f"  rule help: {c.findings[0].help}")
         lines.append(f"  {len(c.findings)} failing elements on {len({f.page for f in c.findings})} pages")
         lines.append("  source locations (line:col -> count): " + ", ".join(
-            f"{(loc or '?').split(':', 1)[-1]} x{times}" for loc, times in locs.most_common(8)))
+            f"{(loc or '?').split(':', 1)[-1]} x{n}" for loc, n in locs.most_common(8)))
         for sample in _evidence(c)["samples"][:4]:
             lines.append(f"  example on {sample['page']}: {sample['html'][:240]}")
             if sample["summary"]:
