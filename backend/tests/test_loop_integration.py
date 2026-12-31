@@ -40,7 +40,7 @@ GOOD = {
 }
 
 
-def scripted_model(system, prompt, images=None, purpose="", check=None):
+def scripted_model(system, prompt, images=None, purpose="", check=None, **_):
     from app.llm import LLMResult
 
     file = re.search(r"^File: (.+)$", prompt, re.M).group(1)

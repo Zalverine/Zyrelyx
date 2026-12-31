@@ -7,7 +7,7 @@ import time
 from bisect import bisect
 
 from celery.exceptions import SoftTimeLimitExceeded
-from celery.signals import worker_ready
+from celery.signals import task_failure, worker_ready
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import aliased
@@ -297,10 +297,10 @@ def remediate_task(self, run_id: str) -> None:
         workspace.trim(run_id)
 
 
-def _fail_run(run_id: str, why: str) -> None:
+def _fail_run(run_id: str, why: str, only_waiting: bool = False) -> None:
     with session_scope() as s:
         run = s.get(RemediationRun, run_id, with_for_update=True)
-        if run is None or run.stage in ("done", "failed"):
+        if run is None or run.stage in ("done", "failed") or (only_waiting and run.stage != "queued"):
             return
         run.stage = "failed"
         run.error = _clean(why)[:2000]
@@ -308,22 +308,45 @@ def _fail_run(run_id: str, why: str) -> None:
         run.events = [*run.events, {"t": None, "stage": "failed", "msg": _clean(why)[:300]}]
 
 
-def fail_interrupted_runs() -> int:
+def _restart_run(run_id: str) -> bool:
+    """Queue an interrupted run again, once: a run that brings its worker down must not loop."""
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id, with_for_update=True)
+        if run is None or run.stage in ("queued", "done", "failed"):
+            return False
+        if (run.stats or {}).get("restarted"):
+            return False
+        run.stage = "queued"
+        run.stats = {"restarted": True}
+        run.events = [{"t": 0.0, "stage": "queued", "msg": "The server restarted during this run, so it starts again"}]
+    remediate_task.delay(run_id)
+    return True
+
+
+def resume_interrupted_runs() -> int:
     """Called when the remediation worker starts. It is the only one and runs one task at a time,
     so a run that already left the queue belonged to a process that is gone."""
     with session_scope() as s:
         ids = list(s.scalars(select(RemediationRun.id).where(RemediationRun.stage.not_in(("queued", "done", "failed")))))
     for run_id in ids:
-        _fail_run(run_id, "The fix worker restarted during this run. Start it again.")
+        if not _restart_run(run_id):
+            _fail_run(run_id, "The fix worker restarted twice during this run. Start it again.")
     return len(ids)
+
+
+@task_failure.connect(sender=remediate_task)
+def _on_run_killed(args=None, **_) -> None:
+    """The run's process was killed (out of memory, or the hard time limit) and could not say so itself."""
+    if args:
+        _fail_run(args[0], "The fix worker ran out of memory or time during this run and was stopped.")
 
 
 @worker_ready.connect
 def _on_worker_ready(sender=None, **_) -> None:
     if str(getattr(sender, "hostname", "")).startswith("remediator@"):
-        n = fail_interrupted_runs()
+        n = resume_interrupted_runs()
         if n:
-            log.warning("marked %s interrupted remediation runs as failed", n)
+            log.warning("%s fix runs were interrupted by a restart", n)
 
 
 STALE_RUNNING_S = 90
@@ -344,7 +367,7 @@ def reap_stale_pages() -> int:
     - 'running' for 90 s: a page job has a hard limit of 35 s, so its worker is dead.
     - 'queued' for 2 minutes while the broker's queue is empty: the worker died after saving the
       page and before enqueueing its job (or the broker lost it).
-    - remediation runs past their time limit: the worker was killed.
+    - remediation runs past their time limit: the worker was killed. They start again, once.
     - remediation runs that wait although nothing is running and nothing is queued.
     Requeueing is safe because the task is idempotent per attempt, and scan_page gives a page up
     after MAX_ATTEMPTS.
@@ -378,12 +401,22 @@ def reap_stale_pages() -> int:
         # (While a run is going, the worker holds the next job itself, so the queue looks empty.)
         busy = s.scalar(select(func.count()).select_from(RemediationRun).where(
             RemediationRun.stage.not_in(("queued", "done", "failed"))))
-        lost_runs = [] if busy or not _queue_is_empty("remediate") else list(s.scalars(
-            select(RemediationRun.id).where(RemediationRun.stage == "queued",
-                                            RemediationRun.created_at < now - timedelta(seconds=STALE_QUEUED_S))))
+        # It looks the same in the moment between the worker taking a job and starting it, so a run is
+        # lost only when it is still there on a later look.
+        lost_runs = []
+        for run in [] if busy or not _queue_is_empty("remediate") else s.scalars(
+                select(RemediationRun).where(RemediationRun.stage == "queued",
+                                             RemediationRun.created_at < now - timedelta(seconds=STALE_QUEUED_S))):
+            seen = (run.stats or {}).get("missing_since")
+            if not seen:
+                run.stats = {**(run.stats or {}), "missing_since": now.isoformat()}
+            elif seen < (now - timedelta(seconds=20)).isoformat():
+                lost_runs.append(run.id)
     enqueue_pages(ids)
-    for run_id in overdue:
-        _fail_run(run_id, "The fix worker stopped during this run. Start it again.")
+    for run_id in overdue:  # after a long outage this can come before the fix worker's own check
+        if not _restart_run(run_id):
+            _fail_run(run_id, "The fix worker stopped twice during this run. Start it again.")
     for run_id in lost_runs:
-        _fail_run(run_id, "The job queue lost this run before it started. Start it again.")
+        _fail_run(run_id, "The job queue lost this run before it started. Start it again.",
+                  only_waiting=True)
     return len(ids)

@@ -163,6 +163,9 @@ function RunView({ id }) {
       <p role="status" className="sr-only">{announcement(run)}</p>
       <Pipeline stage={run.stage} lastStage={run.events.findLast((e) => e.stage !== 'failed')?.stage} />
       {run.stage === 'queued' && <p role="status" className="text-sm text-slate-700">Waiting for the fix worker, which handles one run at a time.{run.ahead > 0 && ` ${run.ahead} run${run.ahead === 1 ? ' is' : 's are'} ahead of yours.`} This page updates by itself.</p>}
+      {!finished && run.events.length > 0 && (
+        <p className="text-sm text-slate-700 [overflow-wrap:anywhere]"><b className="font-semibold">Latest step:</b> {run.events.at(-1).msg}</p>
+      )}
       {run.stage === 'failed' && <Notice tone="error"><b className="font-semibold">Run failed.</b> <span className="break-words">{run.error}</span></Notice>}
       {m && AI_PROBLEM[m.problem || (m.configured?.length ? null : 'no_key')] && (
         <Notice>{AI_PROBLEM[m.problem || 'no_key']}</Notice>

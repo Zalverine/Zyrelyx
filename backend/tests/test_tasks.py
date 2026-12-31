@@ -150,10 +150,37 @@ def test_interrupted_and_overdue_runs_end(db, monkeypatch):
             return [s.get(RemediationRun, i).stage for i in ids]
 
     monkeypatch.setattr(tasks, "_queue_is_empty", lambda q: False)
+    again = []
+    monkeypatch.setattr(tasks.remediate_task, "delay", again.append)
+    tasks.reap_stale_pages()  # the laptop was off for two hours
+    assert stages() == ["queued", "verifying", "queued"] and again == [ids[0]]
+    with session_scope() as s:
+        run = s.get(RemediationRun, ids[0])
+        run.stage, run.stats = "verifying", {**run.stats, "started_at": (utcnow() - timedelta(hours=2)).isoformat()}
     tasks.reap_stale_pages()
     assert stages() == ["failed", "verifying", "queued"]
-    tasks.fail_interrupted_runs()
-    assert stages() == ["failed", "failed", "queued"]
+    again.clear()
+    tasks.resume_interrupted_runs()  # the server restarted
+    assert stages() == ["failed", "queued", "queued"] and again == [ids[1]]
+    with session_scope() as s:
+        s.get(RemediationRun, ids[1]).stage = "baseline"
+    tasks.resume_interrupted_runs()  # and went down with the same run again
+    assert stages() == ["failed", "failed", "queued"] and len(again) == 1
+
+
+def test_a_killed_run_ends_at_once(db):
+    from celery.signals import task_failure
+
+    scan_id, _ = _scan(scan_status="done", status="done")
+    with session_scope() as s:
+        run = RemediationRun(scan_id=scan_id, stage="baseline", events=[], stats={})
+        s.add(run)
+        s.flush()
+        run_id = run.id
+    task_failure.send(sender=tasks.remediate_task, task_id="x", exception=RuntimeError("worker lost"), args=(run_id,), kwargs={})
+    with session_scope() as s:
+        run = s.get(RemediationRun, run_id)
+        assert run.stage == "failed" and "memory" in run.error
 
 
 def test_a_run_delivered_twice_runs_once(db, monkeypatch):
@@ -199,6 +226,10 @@ def test_reaper_ends_a_run_whose_job_was_lost(db, monkeypatch):
     assert stage(lost_id) == "queued"  # the busy worker may be holding it
     with session_scope() as s:
         s.get(RemediationRun, active_id).stage = "done"
+    tasks.reap_stale_pages()
+    tasks.reap_stale_pages()
+    assert stage(lost_id) == "queued"  # the worker may be about to start it
+    monkeypatch.setattr(tasks, "utcnow", lambda: utcnow() + timedelta(seconds=30))
     tasks.reap_stale_pages()
     assert stage(lost_id) == "failed"
 
