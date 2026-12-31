@@ -67,7 +67,7 @@ def test_the_proxy_connects_only_to_an_address_it_checked(monkeypatch):
 
     monkeypatch.setattr(netguard.asyncio, "open_connection", connect)
     guard = netguard.NetGuard.__new__(netguard.NetGuard)
-    guard.extra_hosts = ()
+    guard.extra_hosts = guard.allowed = ()
     asyncio.run(guard._connect("rebind.example", 80))
     with pytest.raises(safety.UnsafeURL):
         asyncio.run(guard._connect("rebind.example", 80))
@@ -87,3 +87,12 @@ def test_same_site_covers_www_scheme_and_subdomains_only():
     assert safety.same_site("https://example.com", "https://shop.example.com")
     assert not safety.same_site("https://example.com", "https://login.other.com")
     assert not safety.same_site("https://ample.com", "https://example.com")
+
+
+def test_the_networks_own_public_address_can_be_refused_too(monkeypatch):
+    """A home router often shows its admin page on that address to anyone inside."""
+    import ipaddress
+
+    monkeypatch.setattr(safety, "BLOCKED_ADDRESSES", [ipaddress.ip_network("8.8.8.8/32")])
+    assert not safety.is_public_ip("8.8.8.8") and not safety.is_public_ip("::ffff:8.8.8.8")
+    assert safety.is_public_ip("8.8.4.4") and safety.is_public_ip("2606:4700:4700::1111")

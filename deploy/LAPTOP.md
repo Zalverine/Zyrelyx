@@ -65,6 +65,14 @@ curl -s http://127.0.0.1:8088/api/health     # {"ok":true,"public_demo":true,...
 
 Every container restarts by itself after a crash or a reboot.
 
+Home routers often show their admin page on the home's own public address to anyone inside,
+and the scanner is inside. To refuse that address too, add it to `.env` and start the stack
+again. If your provider changes it, update it:
+
+```bash
+echo "BLOCKED_ADDRESSES=$(curl -4s https://api.ipify.org)" >> .env
+```
+
 ## 3. Publish it with Tailscale Funnel
 
 ```bash

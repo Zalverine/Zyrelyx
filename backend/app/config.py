@@ -1,5 +1,6 @@
 """Runtime configuration, read from environment variables."""
 
+import ipaddress
 import os
 
 
@@ -13,6 +14,10 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # Hosts that may resolve to private addresses (the bundled sample site, local dev).
 # Everything else that resolves to a private, loopback or link-local address is refused.
 ALLOWED_PRIVATE_HOSTS = set(_list("ALLOWED_PRIVATE_HOSTS", "sample-site,localhost,127.0.0.1"))
+
+# Public addresses or ranges to refuse as well. Set it to the network's own public address: many
+# routers show their admin page there to anyone inside, and the scanner is inside.
+BLOCKED_ADDRESSES = [ipaddress.ip_network(a, strict=False) for a in _list("BLOCKED_ADDRESSES")]
 
 MAX_PAGES_LIMIT = int(os.getenv("MAX_PAGES_LIMIT", "300"))
 PAGE_TIMEOUT_MS = int(os.getenv("PAGE_TIMEOUT_MS", "15000"))
