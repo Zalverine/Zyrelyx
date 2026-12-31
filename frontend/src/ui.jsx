@@ -148,7 +148,7 @@ export function usePoll(fn, deps, intervalMs, active = true) {
   return { data, error, reload: load }
 }
 
-// Small inline icons (Heroicons-style outlines drawn here, decorative only).
+// Small inline icons (decorative only). Several are from Heroicons (MIT, see THIRD_PARTY_NOTICES.md).
 const PATHS = {
   search: 'M21 21l-4.3-4.3M10.5 18a7.5 7.5 0 100-15 7.5 7.5 0 000 15z',
   wrench: 'M11.4 6.6a4.5 4.5 0 015.9 5.9l4.2 4.2a2 2 0 01-2.8 2.8l-4.2-4.2a4.5 4.5 0 01-5.9-5.9l2.7 2.7 2.1-.6.6-2.1-2.6-2.8z',

@@ -1,10 +1,11 @@
 """Project workspaces: fetch the source, install dependencies, build, serve locally.
 
-Untrusted code runs here (dependency installs and the project's own build), so this
-only happens inside the remediation worker container, which runs as a non-root user,
-and has CPU and memory limits. The worker holds the model keys and an optional GitHub token;
-project code gets an emptied environment and cannot read the worker's (see protect_secrets).
-Install scripts are disabled (`npm ci --ignore-scripts`).
+Dependency installs and the project's own build run untrusted code. With BUILDER_SOCKET set, as in
+docker-compose.yml, both happen in a separate container without a network (builder.py). Without it
+(development) they run in this process's container: project code then gets an emptied environment
+and cannot read the worker's (see protect_secrets), but it can reach whatever the worker can.
+Install scripts are disabled (`npm ci --ignore-scripts`); a project can still get code to run
+during an install, for example with the `git` setting in its .npmrc.
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ SAMPLE_SITE_DIR = Path(
 )
 NPM_CACHE = os.getenv("NPM_CACHE_DIR", str(WORK_ROOT / "_npm-cache"))
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+# Where the build sandbox listens; empty means install and build right here.
+BUILDER_SOCKET = os.getenv("BUILDER_SOCKET", "")
+# User id for project code, set by the sandbox. None means the current user.
+RUN_AS: int | None = None
 BUILD_SCRIPT = Path(__file__).parent / "buildtools" / "instrumented-build.mjs"
 
 IGNORED_DIRS = {"node_modules", ".git", "dist", "build", "a11ypilot-dist", ".next", ".cache"}
@@ -87,7 +92,8 @@ def _run(cmd: list[str], cwd: Path, timeout: int = 600, env: dict | None = None)
     log.info("run %s in %s", _redact(" ".join(cmd)), cwd)
     name = _redact(" ".join(cmd[:3]))
     # Its own process group, so a timeout also ends whatever the project's scripts started.
-    proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    user = {} if RUN_AS is None else {"user": RUN_AS, "group": RUN_AS, "extra_groups": []}
+    proc = subprocess.Popen(cmd, cwd=cwd, **user, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, errors="replace", env=_clean_env(env), start_new_session=True)
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
@@ -167,6 +173,10 @@ class Workspace:
     def native(self, rel: str, text: str) -> str:
         """`text` with the line endings the file has in the repository, for patches and commits."""
         return text.replace("\n", "\r\n") if b"\r\n" in self._path(rel).read_bytes() else text
+
+    def mode(self, rel: str) -> str:
+        """The file's Git mode, so a commit keeps an executable file executable."""
+        return "100755" if self._path(rel).stat().st_mode & 0o100 else "100644"
 
 
 def prepare(run_id: str, repo_url: str | None) -> Workspace:
@@ -262,6 +272,14 @@ def trim(run_id: str) -> None:
 
 def install(ws: Workspace) -> None:
     """Install dependencies once per run into the pristine copy; builds share them."""
+    if BUILDER_SOCKET:
+        from . import builder
+
+        return builder.install(ws)
+    return install_here(ws)
+
+
+def install_here(ws: Workspace) -> None:
     if (ws.pristine / "node_modules").exists():
         return
     lock = ws.pristine / "package-lock.json"
@@ -273,10 +291,19 @@ def install(ws: Workspace) -> None:
 
 def build(ws: Workspace, project: Path, instrument: bool = True) -> tuple[Path, bool]:
     """Build `project` with the instrumented Vite build. Returns (dist folder, instrumented?)."""
+    if BUILDER_SOCKET:
+        from . import builder
+
+        return builder.build(ws, project, instrument)
+    return build_here(ws, project, instrument)
+
+
+def build_here(ws: Workspace, project: Path, instrument: bool) -> tuple[Path, bool]:
     nm = project / "node_modules"
     if not nm.exists():
         nm.symlink_to(ws.pristine / "node_modules", target_is_directory=True)
     script = project / "a11ypilot-build.mjs"
+    script.unlink(missing_ok=True)  # the project may hold a link by this name
     shutil.copy(BUILD_SCRIPT, script)
     out = project / "a11ypilot-dist"
     args = ["node", str(script.name), str(out)] + ([] if instrument else ["--no-instrument"])

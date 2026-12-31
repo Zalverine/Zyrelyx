@@ -1,5 +1,7 @@
 """Public demo limits, through the API with a database (skipped without one)."""
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -178,3 +180,84 @@ def test_visitors_cannot_change_each_others_work(client, monkeypatch):
 
     monkeypatch.setattr(main, "PUBLIC_DEMO", False)  # your own installation has no such limit
     assert client.post(decide, json={"decision": "reset"}).status_code == 200
+
+
+def test_one_pull_request_per_run_and_no_decisions_after_it(client, monkeypatch):
+    import threading
+    import time
+
+    from app import github, main, workspace
+    from app.db import RemediationRun, RootCause, session_scope
+
+    monkeypatch.setattr(main, "PUBLIC_DEMO", False)
+    scan_id = _done_scan()
+    with session_scope() as s:
+        run = RemediationRun(scan_id=scan_id, stage="done", stats={})
+        s.add(run)
+        s.flush()
+        rc = RootCause(run_id=run.id, key="k", family="f", title="t", tier="safe", status="verified", decision="auto")
+        s.add(rc)
+        s.flush()
+        run_id, decide = run.id, f"/api/root-causes/{rc.id}/decision"
+    assert client.post(decide, json={"decision": "rejected"}).json()["decision"] == "rejected"
+    assert client.post(decide, json={"decision": "reset"}).json()["decision"] == "auto"  # safe again, not undecided
+
+    opened = []
+
+    def slow_open(*_):
+        opened.append(1)
+        time.sleep(0.3)
+        return {"number": len(opened), "url": "u", "commits": []}
+
+    monkeypatch.setattr(github, "open_pull_request", slow_open)
+    monkeypatch.setattr(workspace, "open_existing", lambda *_: None)
+    got = []
+    clicks = [threading.Thread(target=lambda: got.append(client.post(f"/api/remediations/{run_id}/pull-request").json()))
+              for _ in range(3)]
+    [c.start() for c in clicks]
+    [c.join() for c in clicks]
+    assert opened == [1] and [g["number"] for g in got] == [1, 1, 1]
+    assert client.post(decide, json={"decision": "rejected"}).status_code == 409
+
+
+def test_one_visitor_cannot_take_every_place(client, monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "MAX_ACTIVE_SCANS", 0)
+    monkeypatch.setattr(main, "MAX_ACTIVE_RUNS", 0)
+    me, other = {"X-Visitor": uuid.uuid4().hex}, {"X-Visitor": uuid.uuid4().hex}
+
+    def scan(who):
+        return client.post("/api/scans", json={"url": "http://sample-site:4173/"}, headers=who)
+
+    mine = [scan(me) for _ in range(3)]
+    assert [r.status_code for r in mine] == [201, 201, 429] and scan(other).status_code == 201
+    client.post(f"/api/scans/{mine[0].json()['id']}/cancel", headers=me)
+    assert scan(me).status_code == 201
+
+    def fix(who):
+        return client.post(f"/api/scans/{_done_scan()}/remediations", json={}, headers=who)
+
+    first = fix(me).json()["id"]
+    assert fix(me).status_code == 429
+    theirs = fix(other).json()["id"]
+    assert client.get(f"/api/remediations/{theirs}").json()["ahead"] >= 1
+    _finish(first)
+    listed = {s["id"]: s["fixed"] for s in client.get("/api/scans").json()}
+    assert sum(listed.values()) >= 1
+    mine_again = fix(me)
+    assert mine_again.status_code == 201
+    _finish(theirs, mine_again.json()["id"])
+
+
+def test_worker_ping_is_shared(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import main
+
+    pings = []
+    monkeypatch.setattr(main.celery_app.control, "inspect", lambda timeout: SimpleNamespace(
+        active=lambda: pings.append(1) or {"worker@1": [{}]}))
+    monkeypatch.setitem(main._workers, "until", 0.0)
+    assert [client.get("/api/workers").json() for _ in range(3)] == [[{"name": "worker@1", "active": 1}]] * 3
+    assert len(pings) == 1

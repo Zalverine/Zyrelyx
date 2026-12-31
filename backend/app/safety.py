@@ -12,7 +12,7 @@ import socket
 import time
 from urllib.parse import urldefrag, urljoin, urlparse
 
-from .config import ALLOWED_PRIVATE_HOSTS
+from .config import ALLOWED_PRIVATE_HOSTS, BLOCKED_ADDRESSES
 
 # Longer links are skipped: Postgres cannot index them, and real pages do not need them.
 MAX_URL_LENGTH = 2000
@@ -40,6 +40,8 @@ def is_public_ip(value: str) -> bool:
             return False
     # Azure serves machine metadata and credentials to its VMs on this otherwise public address.
     if str(ip) == "168.63.129.16":
+        return False
+    if any(ip in network for network in BLOCKED_ADDRESSES):
         return False
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
