@@ -93,6 +93,13 @@ def _run_loop(monkeypatch, tmp_path, paths):
     return run_id
 
 
+def _line(src):
+    from app.workspace import SAMPLE_SITE_DIR
+
+    name, line, _ = src.rsplit(":", 2)
+    return (SAMPLE_SITE_DIR / name).read_text().splitlines()[int(line) - 1]
+
+
 def test_patches_that_empty_the_page_are_not_fixes(db, monkeypatch, tmp_path):
     """Crashing the app or deleting an image also makes its failures go away."""
     from app.db import RemediationRun, RootCause, session_scope
@@ -131,6 +138,11 @@ def test_loop_verifies_good_patches_and_rejects_harmful_one(db, monkeypatch, tmp
         assert main.status in ("verified", "partial")
         footer = next(rc for t, rc in by_title.items() if t.startswith("Buttons or links") and "Footer" in t)
         assert footer.status == "rejected", footer.verification
+        # React Router's Link makes these <a> elements; they are traced to the line that uses it.
+        made = [f for f in footer.evidence["samples"] + by_title[
+            "Buttons or links with no accessible name in src/components/ProductCard.jsx"].evidence["samples"]
+            if "data-a11y-src" not in f["html"].split(">")[0]]
+        assert made and all("<Link" in _line(f["src"]) for f in made)
         token = next(rc for t, rc in by_title.items() if "--color-muted" in t)
         assert token.status == "verified" and token.decision == "auto"
         # Overlapping answers: both Header root causes end up fixed, one folded into the other or rebased onto it.

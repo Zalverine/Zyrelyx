@@ -275,17 +275,34 @@ INTERACTIVE_SELECTOR = (
 )
 
 
-_SOURCE_JS = """(sels) => sels.map((sel) => {
-    let el = null;
-    try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
-    if (!el) return null;
-    const chain = [];
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-        const s = n.getAttribute('data-a11y-src');
-        if (s) chain.unshift(s);
-    }
-    return { src: el.getAttribute('data-a11y-src'), chain };
-})"""
+_SOURCE_JS = """(sels) => {
+    const mark = Symbol.for('a11ypilot.src');
+    // The project's JSX that made an element: its own tag, or else the nearest component above it in
+    // React's tree that the project wrote (see instrumented-build.mjs).
+    const sourceOf = (el) => {
+        const own = el.getAttribute('data-a11y-src');
+        if (own) return { src: own };
+        const key = Object.keys(el).find((k) => /^__react(Fiber|InternalInstance)[$]/.test(k));
+        for (let f = key && el[key]; f; f = f.return) {
+            const p = f.memoizedProps;
+            if (!p || typeof p !== 'object') continue;
+            if (p[mark]) return { src: p[mark].src, via: p[mark].name };
+            if (p['data-a11y-src']) return { src: p['data-a11y-src'] };
+        }
+        return null;
+    };
+    return sels.map((sel) => {
+        let el = null;
+        try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
+        if (!el) return null;
+        const chain = [];
+        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+            const s = sourceOf(n);
+            if (s && s.src !== chain[0]) chain.unshift(s.src);
+        }
+        return { src: null, via: null, ...sourceOf(el), chain };
+    });
+}"""
 
 
 def _attach_sources(page, results: list[Result], capture_images: bool, captured: set) -> None:
@@ -297,7 +314,12 @@ def _attach_sources(page, results: list[Result], capture_images: bool, captured:
     for r, info, sel in zip(results, infos, sels):
         if not info:
             continue
-        r.data = {**(r.data or {}), "src": info["src"], "src_chain": info["chain"][-6:]}
+        chain = info["chain"]
+        # The outermost wrapper decides which landmark is missing, so a deep page keeps it as well.
+        chain = chain if len(chain) <= 6 else [chain[0], *chain[-5:]]
+        r.data = {**(r.data or {}), "src": info["src"], "src_chain": chain}
+        if info["via"]:
+            r.data["via"] = info["via"]
         if capture_images and r.rule_id == "image-alt" and info["src"] and info["src"] not in captured:
             try:
                 png = page.locator(sel).first.screenshot(timeout=3000, animations="disabled")

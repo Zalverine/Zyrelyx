@@ -538,8 +538,13 @@ def model_fix_file(file: str, items: list[tuple[int, Cluster]], sources: dict[st
         lines.append(f"\n- root_cause_id {rc_id} ({c.family}): {', '.join(sorted({f.rule for f in c.findings}))}")
         lines.append(f"  rule help: {c.findings[0].help}")
         lines.append(f"  {len(c.findings)} failing elements on {len({f.page for f in c.findings})} pages")
+        via = {f.data.get("src"): f.data["via"] for f in c.findings if f.data.get("via")}
         lines.append("  source locations (line:col -> count): " + ", ".join(
-            f"{(loc or '?').split(':', 1)[-1]} x{n}" for loc, n in locs.most_common(8)))
+            f"{(loc or '?').split(':', 1)[-1]} x{n}" + (f" (made by <{via[loc]}>)" if loc in via else "")
+            for loc, n in locs.most_common(8)))
+        if via:
+            lines.append("  \"made by <X>\": the failing element is rendered inside component X, used at that place in "
+                         "this file. Fix it there, with a prop X accepts or passes on, or its children.")
         for sample in _evidence(c)["samples"][:4]:
             lines.append(f"  example on {sample['page']}: {sample['html'][:240]}")
             if sample["summary"]:
