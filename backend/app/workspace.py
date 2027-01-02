@@ -143,6 +143,7 @@ class Workspace:
     pristine: Path  # untouched project source (the repo's subfolder, if one was given)
     label: str
     source: dict  # {host, owner, repo, branch, sha, subdir} for git sources; {} for the sample
+    entry: str = "/"  # path of the first scanned page: tells whether the site runs under the project's base path
 
     def source_files(self) -> list[str]:
         out = []
@@ -218,9 +219,54 @@ def prepare(run_id: str, repo_url: str | None) -> Workspace:
             raise WorkspaceError(f"folder {parts['subdir']!r} not found in the repository")
         label = repo_url.strip()
         source = {**parts, "branch": branch, "sha": sha}
-    if not (pristine / "package.json").exists():
-        raise WorkspaceError("no package.json in the project folder; only Vite projects are supported for fixes")
+    check_supported(pristine, source)
     return Workspace(root=root, pristine=pristine, label=label, source=source)
+
+
+# Frameworks people are likely to try, by the package that gives them away.
+OTHER_FRAMEWORKS = {"next": "Next.js", "react-scripts": "Create React App", "gatsby": "Gatsby", "nuxt": "Nuxt",
+                    "@angular/core": "Angular", "astro": "Astro", "@remix-run/react": "Remix", "webpack": "webpack"}
+
+
+def _other_framework(folder: Path) -> str | None:
+    packages = _dependencies(folder)
+    return next((name for package, name in OTHER_FRAMEWORKS.items() if package in packages), None)
+
+
+def _uses_vite(folder: Path) -> bool:
+    # A Next.js project can list "vite" for its tests alone, so the package is not enough there.
+    return any(folder.glob("vite.config.*")) or "vite" in _dependencies(folder) and not _other_framework(folder)
+
+
+def _dependencies(folder: Path) -> dict:
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8-sig"))
+        return {**(package.get("dependencies") or {}), **(package.get("devDependencies") or {})}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def check_supported(project: Path, source: dict) -> None:
+    """Say in plain words why a project cannot be fixed, before minutes go into installing it."""
+    has_package = (project / "package.json").is_file()
+    if has_package and _uses_vite(project):
+        pnpm_only = [name for name, version in _dependencies(project).items()
+                     if str(version).startswith(("catalog:", "workspace:"))]
+        if pnpm_only:
+            raise WorkspaceError(f"this project needs pnpm to install ({pnpm_only[0]} is set by its pnpm workspace), "
+                                 "and A11yPilot installs with npm")
+        return
+    other = _other_framework(project)
+    what = (f"this project is built with {other}" if other else "this project does not use Vite") if has_package \
+        else "there is no package.json in the project folder"
+    apps = sorted({p.parent.relative_to(project).as_posix() for depth in ("*", "*/*")
+                   for p in project.glob(f"{depth}/package.json")
+                   if "node_modules" not in p.parts and _uses_vite(p.parent)})
+    if apps and source:
+        above = f"{source['subdir']}/" if source["subdir"] else ""
+        url = f"https://{source['host']}/{source['owner']}/{source['repo']}/tree/{source['branch']}/{above}{apps[0]}"
+        raise WorkspaceError(f"{what}. The repository has a Vite project in {', '.join(apps[:5])}: use {url}")
+    raise WorkspaceError(f"{what}. Fixes work only on plain Vite projects; any public site can still be scanned")
 
 
 def open_existing(run_id: str, source: dict) -> Workspace:
@@ -286,7 +332,14 @@ def install_here(ws: Workspace) -> None:
     cmd = ["npm", "ci" if lock.exists() else "install", "--ignore-scripts", "--no-audit", "--no-fund",
            "--prefer-offline", "--cache", NPM_CACHE]
     # devDependencies hold the build tools, so install them despite NODE_ENV=production.
-    _run(cmd + ["--include=dev"], cwd=ws.pristine, timeout=900)
+    cmd.append("--include=dev")
+    try:
+        _run(cmd, cwd=ws.pristine, timeout=900)
+    except WorkspaceError as exc:
+        # Yarn and pnpm only warn about peer dependencies that disagree, so their projects can have some.
+        if "ERESOLVE" not in exc.output:
+            raise
+        _run(cmd + ["--legacy-peer-deps"], cwd=ws.pristine, timeout=900)
 
 
 def build(ws: Workspace, project: Path, instrument: bool = True) -> tuple[Path, bool]:
@@ -307,7 +360,7 @@ def build_here(ws: Workspace, project: Path, instrument: bool) -> tuple[Path, bo
     shutil.copy(BUILD_SCRIPT, script)
     out = project / "a11ypilot-dist"
     args = ["node", str(script.name), str(out)] + ([] if instrument else ["--no-instrument"])
-    stdout = _run(args, cwd=project, timeout=300)
+    stdout = _run(args, cwd=project, timeout=300, env={"A11YPILOT_TOOLS": str(BUILD_SCRIPT.parent), "A11YPILOT_ENTRY": ws.entry})
     script.unlink(missing_ok=True)
     info = {}
     for line in stdout.splitlines()[::-1]:

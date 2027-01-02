@@ -1,5 +1,6 @@
 """Running project code, exports and clean-up."""
 
+import json
 import os
 import subprocess
 import sys
@@ -86,3 +87,40 @@ def test_trim_keeps_only_the_source_and_drops_old_runs(tmp_path, monkeypatch):
     workspace.trim(run.name)
     assert [p.name for p in (run / "src").iterdir()] == ["app"] and [p.name for p in run.iterdir()] == ["src"]
     assert not old.exists() and cache.exists()
+
+
+def _package(folder, **deps):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "package.json").write_text(json.dumps({"dependencies": deps}))
+
+
+@pytest.mark.parametrize("deps, message", [
+    ({"next": "1", "vite": "1"}, "built with Next.js"), ({"react-scripts": "1"}, "built with Create React App"),
+    ({"left-pad": "1"}, "does not use Vite"), ({"vite": "catalog:build"}, "needs pnpm"),
+])
+def test_unsupported_projects_are_refused_in_plain_words(tmp_path, deps, message):
+    _package(tmp_path, **deps)
+    with pytest.raises(workspace.WorkspaceError, match=message):
+        workspace.check_supported(tmp_path, {})
+
+
+def test_a_repository_with_its_vite_project_in_a_folder_says_which(tmp_path):
+    source = {"host": "github.com", "owner": "o", "repo": "r", "branch": "main", "subdir": ""}
+    _package(tmp_path / "apps" / "web", vite="1")
+    _package(tmp_path / "docs", next="1")
+    with pytest.raises(workspace.WorkspaceError, match="use https://github.com/o/r/tree/main/apps/web$"):
+        workspace.check_supported(tmp_path, source)
+    workspace.check_supported(tmp_path / "apps" / "web", {**source, "subdir": "apps/web"})
+
+
+def test_an_install_with_disagreeing_peer_dependencies_is_tried_again(tmp_path, monkeypatch):
+    calls = []
+
+    def run(cmd, **_):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise workspace.WorkspaceError("npm install failed", "npm error code ERESOLVE")
+
+    monkeypatch.setattr(workspace, "_run", run)
+    workspace.install_here(_ws(tmp_path))
+    assert "--legacy-peer-deps" not in calls[0] and calls[1] == calls[0] + ["--legacy-peer-deps"]

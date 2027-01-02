@@ -281,14 +281,10 @@ def cluster(findings: list[F], sources: dict[str, str]) -> list[Cluster]:
             need = _ratio(f.data.get("expectedContrastRatio"))
             choice = None
             for colour, other, role in ((fg, bg, "text"), (bg, fg, "background")):
+                # Never a white or black token: "fixing" a white page background would turn it dark.
                 if colour and other and colour in tokens and colour not in ("#ffffff", "#000000"):
                     choice = (colour, other, role)
                     break
-            if choice is None:
-                for colour, other, role in ((fg, bg, "text"), (bg, fg, "background")):
-                    if colour and other and colour in tokens:
-                        choice = (colour, other, role)
-                        break
             if choice:
                 colour, other, role = choice
                 file, name, raw = tokens[colour][0]
@@ -842,6 +838,7 @@ def run_remediation(run_id: str) -> None:
     ws = workspace.prepare(run_id, repo_url)
     run.stats(source=ws.source)
     all_paths = paths
+    ws.entry = paths[0].split("?")[0]
     paths = sample_paths(all_paths)
     if len(paths) < len(all_paths):
         run.event("preparing", f"Verifying {len(paths)} representative pages of {len(all_paths)} "
@@ -859,7 +856,8 @@ def run_remediation(run_id: str) -> None:
                            "check that the repository is the source of the scanned site")
     if not any(r.text or r.images or r.controls for r in rendered.values()):
         raise RuntimeError("a fresh build of the source shows only blank pages, so fixes could not be verified; "
-                           "the project may need environment variables or a server that the build does not have")
+                           "the project may need environment variables or a server that the build does not have, "
+                           f"or run under another path than the scanned {ws.entry}")
     paths = [p for p in paths if p in rendered]  # a page without a baseline has nothing to compare with
     violations = [f for f in baseline if f.kind == "violation"]
     review = [f for f in baseline if f.kind == "review"]
@@ -899,6 +897,11 @@ def run_remediation(run_id: str) -> None:
         elif c.strategy == "page-lang":
             fixes[rc_id] = {**fix_page_lang(c, sources), "strategy": "computed"}
 
+    untraced = "These elements could not be traced to a source file."
+    if any(name.endswith((".jsx", ".tsx")) for name in sources):
+        untraced += " They may be made inside a component library, or outside React."
+    else:
+        untraced += " A11yPilot traces elements in React JSX files, and this project has none."
     per_file: dict[str, list[tuple[int, Cluster]]] = defaultdict(list)
     for rc_id, c in by_id.items():
         if rc_id in fixes:
@@ -906,8 +909,7 @@ def run_remediation(run_id: str) -> None:
         if c.file and c.file in sources:
             per_file[c.file].append((rc_id, c))
         else:
-            fixes[rc_id] = {"tier": "human", "strategy": "none",
-                            "explanation": "These elements could not be traced to a source file."}
+            fixes[rc_id] = {"tier": "human", "strategy": "none", "explanation": untraced}
     calls = cached = failed_in_row = 0
     problem = None if llm.available() else "no_key"  # why the model wrote no patches, for the dashboard
     model_deadline = time.monotonic() + MODEL_STAGE_BUDGET_S

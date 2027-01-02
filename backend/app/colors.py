@@ -81,6 +81,7 @@ def find_tokens(files: dict[str, str]) -> dict[str, list[tuple[str, str, str]]]:
             continue
         for name, raw in TOKEN_DECL.findall(text):
             rgb = parse_color(raw)
-            if rgb:
+            # Tailwind's --tw-* are its own working variables, not colours a person chose.
+            if rgb and not name.startswith("--tw-"):
                 out.setdefault(to_hex(rgb), []).append((path, name, raw.strip()))
     return out

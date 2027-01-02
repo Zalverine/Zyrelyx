@@ -42,6 +42,12 @@ def test_contrast_findings_group_by_design_token():
     assert c.strategy == "token-contrast" and c.meta["token"] == "--muted" and len(c.findings) == 2
 
 
+def test_white_and_tailwind_variables_are_not_design_tokens_to_change():
+    sources = {"src/a.css": ":root { --surface: #ffffff; } * { --tw-ring-color: #6366f1; }"}
+    [c] = cluster([_f(src="src/A.jsx:1:1", fgColor="#6366f1", bgColor="#ffffff")], sources)
+    assert c.strategy == "model" and c.file == "src/A.jsx"
+
+
 def test_other_findings_group_by_source_file():
     fs = [_f("/", "image-alt", "src/Card.jsx:9:9"), _f("/x", "image-alt", "src/Card.jsx:9:9"),
           _f("/", "image-alt", "src/Hero.jsx:3:1")]

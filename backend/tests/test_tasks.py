@@ -101,6 +101,13 @@ def test_first_page_redirect_to_www_moves_the_scan(db, monkeypatch):
     assert [u for u, *_ in pages] == ["https://www.site.example/", "https://www.site.example/a"]
 
 
+def test_first_page_redirect_within_the_site_is_not_counted_twice(db, monkeypatch):
+    scan_id, page_id = _scan()
+    _run(page_id, monkeypatch, _result(ORIGIN + "/en", links=["/en", "/en/about"]))
+    _, _, pages = _state(scan_id)
+    assert [u for u, *_ in pages] == [ORIGIN + "/en", ORIGIN + "/en/about"]
+
+
 def test_later_redirects_are_noted_and_not_counted(db, monkeypatch):
     scan_id, first = _scan()
     _run(first, monkeypatch, _result(links=["/login", "/home"]))
